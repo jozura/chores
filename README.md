@@ -264,3 +264,17 @@ number; if the week already has entries, choose `r` to replace them or `a` to ad
 
 Deleting a recipe removes it from the diary too; own foods that are in the diary can't be deleted.
 
+## License
+
+The code is licensed under the [MIT License](LICENSE).
+
+The food data in `data/fineli.zip` is **not** covered by the MIT License. It comes from Fineli, the
+Finnish food composition database, © Finnish Institute for Health and Welfare, Fineli. The content
+of the Fineli database is freely available. The use of the material is governed by the terms and
+conditions specified by license Creative Commons Attribution 4.0 or CC-BY 4.0. This means that you
+may copy, distribute, display, perform and make derivative works and remixes based on it only if
+you mention the name of the author, i.e. Finnish Institute of Health and Welfare, Fineli, in
+connection with material or the service using it. You can read more about CC licenses on the
+[Creative Commons website](https://creativecommons.org/licenses/by/4.0/). See
+[`data/LICENSE-Fineli.md`](data/LICENSE-Fineli.md).
+

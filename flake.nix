@@ -52,6 +52,8 @@
           meta = {
             description = "Terminal app for household chores, recipes, a food diary and nutrients";
             mainProgram = "chores";
+            # The code is MIT; the embedded Fineli data (data/fineli.zip) is CC BY 4.0.
+            license = [ lib.licenses.mit lib.licenses.cc-by-40 ];
           };
         };
       in

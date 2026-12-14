@@ -196,7 +196,8 @@ def main():
     energy_panel(energy_ax, energy)
     fig.text(0.02, 12 / height_px,
              "Dashed line = 100 % of the recommendation. AI = adequate intake (less certain than a recommended intake). "
-             "Bars over 250 % are cut; labels show the real value.",
+             "Bars over 250 % are cut; labels show the real value.  "
+             f"Food data: {data.get('food_data', 'Finnish Institute for Health and Welfare, Fineli (CC BY 4.0)')}.",
              fontsize=8, color=MUTED)
 
     out = opts["output"] or f"nutrients-{data['from']}.png"

@@ -1,6 +1,7 @@
 //! Fineli, the Finnish food composition database (https://fineli.fi).
 //!
-//! The open data package (`data/fineli.zip`, CC BY 4.0, © THL) is compiled into the
+//! The open data package (`data/fineli.zip`, © Finnish Institute for Health and Welfare, Fineli;
+//! CC BY 4.0, see `data/LICENSE-Fineli.md`) is compiled into the
 //! binary and imported into the `foods` tables (source `fineli`) on first run, or whenever the
 //! embedded release differs from the imported one.
 

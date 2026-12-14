@@ -127,6 +127,7 @@ pub fn run_nutrients(
             "from": monday.to_string(),
             "to": (monday + chrono::Days::new(6)).to_string(),
             "source": "Finnish nutrition recommendations 2024 (VRN & THL), based on NNR 2023",
+            "food_data": "Finnish Institute for Health and Welfare, Fineli (CC BY 4.0)",
             "report": r,
         });
         println!("{}", serde_json::to_string_pretty(&out)?);
@@ -146,7 +147,8 @@ fn bar(percent: f64) -> String {
 pub fn nutrients_text(week: &str, r: &crate::nutrition::Report) -> String {
     use crate::nutrition::{Group, Kind};
     let mut s = format!("Nutrients · {week} · {}\n", r.profile_title);
-    s.push_str(&format!("Daily average over {} day(s) with diary entries; compared with the Finnish recommendations 2024 (NNR 2023)\n\n", r.days));
+    s.push_str(&format!("Daily average over {} day(s) with diary entries; compared with the Finnish recommendations 2024 (NNR 2023)\n", r.days));
+    s.push_str("Food data: Finnish Institute for Health and Welfare, Fineli (CC BY 4.0)\n\n");
     s.push_str(&format!(
         "  {:<22} {:>8.0} kcal   reference {:.0} kcal (moderate activity)\n",
         "Energy", r.energy_kcal_per_day, r.reference_energy_kcal

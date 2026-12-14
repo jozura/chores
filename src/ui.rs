@@ -97,7 +97,9 @@ fn render_help(frame: &mut Frame, app: &App, area: Rect) {
         .map(|l| if l.starts_with(' ') { Line::from(*l) } else { Line::from(*l).bold() })
         .collect();
     lines.push(Line::from(format!("Database: {}", app.db.path().display())).dim());
-    lines.push(Line::from("Food data: Fineli, Finnish Institute for Health and Welfare (THL), CC BY 4.0").dim());
+    lines.push(
+        Line::from("Food data: Finnish Institute for Health and Welfare, Fineli (fineli.fi), CC BY 4.0").dim(),
+    );
     frame.render_widget(Paragraph::new(lines), area);
 }
 
