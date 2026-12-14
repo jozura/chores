@@ -2,14 +2,14 @@
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Rect};
-use ratatui::style::{Style, Stylize};
+use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::Line;
-use ratatui::widgets::{Cell, HighlightSpacing, Paragraph, Row, Table, TableState};
+use ratatui::widgets::{Cell, Paragraph, Row, TableState};
 
 use super::model::{Nutrient, format_measures};
 use super::screen::{ADD_FIELDS, COLUMNS, FoodsScreen, Mode, Prompt};
 use super::search::FoodIndex;
-use crate::ui::render_prompt;
+use crate::ui::{left, render_prompt, right, table, table_row};
 
 /// Extra text for the tab bar.
 pub fn status(screen: &FoodsScreen) -> String {
@@ -21,14 +21,11 @@ pub fn status(screen: &FoodsScreen) -> String {
 }
 
 fn widths(total: u16) -> Vec<Constraint> {
-    // Source, kcal, Protein, Carbs, Fat, Fibre, Salt, Measures, Used; plus the marker and 9 gaps.
-    let fixed = [6, 5, 7, 6, 5, 6, 5, 22, 4];
-    let name = total.saturating_sub(fixed.iter().sum::<u16>() + 1 + 9).max(12);
+    // Source, kcal, Protein, Carbs, Fat, Fibre, Salt, Measures, Used; plus 9 gaps.
+    // Each fits its widest value per 100 g plus the "|> " marker of the selected cell.
+    let fixed = [9, 6, 8, 8, 8, 7, 7, 9, 4];
+    let name = total.saturating_sub(fixed.iter().sum::<u16>() + 9).max(12);
     std::iter::once(name).chain(fixed).map(Constraint::Length).collect()
-}
-
-fn number(text: String) -> Cell<'static> {
-    Cell::from(Line::from(text).right_aligned())
 }
 
 pub fn render_body(frame: &mut Frame, screen: &mut FoodsScreen, foods: &FoodIndex, area: Rect) {
@@ -49,27 +46,24 @@ pub fn render_body(frame: &mut Frame, screen: &mut FoodsScreen, foods: &FoodInde
     *offset = (*offset).min(screen.visible.len().saturating_sub(height));
     let offset = *offset;
 
+    let col = screen.col();
     let rows: Vec<Row> = screen.visible[offset..(offset + height).min(screen.visible.len())]
         .iter()
-        .filter_map(|id| foods.get(*id))
-        .map(|f| {
-            let source = if f.custom { Cell::from("own").green() } else { Cell::from("Fineli").dim() };
-            let mut cells = vec![Cell::from(f.name.clone()), source];
-            cells.extend(Nutrient::ALL.map(|n| number(n.format(f.per_100g.get(n)))));
-            cells.push(Cell::from(format_measures(&f.units)));
-            cells.push(number(if f.used > 0 { f.used.to_string() } else { String::new() }));
-            if f.archived { Row::new(cells).dim() } else { Row::new(cells) }
+        .enumerate()
+        .filter_map(|(i, id)| foods.get(*id).map(|f| (offset + i == selected, f)))
+        .map(|(is_selected, f)| {
+            let source = if f.custom { left("own").style(Color::Green) } else { left("Fineli").style(Modifier::DIM) };
+            let mut cells = vec![left(f.name.clone()), source];
+            cells.extend(Nutrient::ALL.map(|n| right(n.format(f.per_100g.get(n)))));
+            cells.push(left(if format_measures(&f.units).is_empty() { "" } else { "[file]" }));
+            cells.push(right(if f.used > 0 { f.used.to_string() } else { String::new() }));
+            let row = table_row(cells, is_selected.then_some(col));
+            if f.archived { row.dim() } else { row }
         })
         .collect();
     let empty = rows.is_empty();
 
-    let table = Table::new(rows, widths(area.width))
-        .header(header)
-        .column_spacing(1)
-        .highlight_symbol("›")
-        .highlight_spacing(HighlightSpacing::Always)
-        .row_highlight_style(Style::new().bold())
-        .cell_highlight_style(Style::new().reversed().bold());
+    let table = table(rows, widths(area.width), header);
     let mut window =
         TableState::default().with_selected(selected.checked_sub(offset)).with_selected_column(screen.table.selected_column());
     frame.render_stateful_widget(table, area, &mut window);
@@ -87,7 +81,7 @@ pub fn render_body(frame: &mut Frame, screen: &mut FoodsScreen, foods: &FoodInde
 pub fn render_footer(frame: &mut Frame, screen: &FoodsScreen, foods: &FoodIndex, area: Rect) {
     match &screen.mode {
         Mode::Normal => {
-            let hints = " / search  f filter  a add own  c copy as own  e edit  d delete  ? help";
+            let hints = " / search  f filter  a add own  c copy as own  e edit  o measures  d delete  ? help";
             frame.render_widget(Line::from(hints).dim(), area);
         }
         Mode::Search(line) => render_prompt(frame, area, "Search: ", line),

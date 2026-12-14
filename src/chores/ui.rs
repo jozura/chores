@@ -5,11 +5,11 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::Line;
-use ratatui::widgets::{Cell, HighlightSpacing, Paragraph, Row, Table};
+use ratatui::widgets::{Paragraph, Row};
 
 use super::model::{Chore, Field, STAMP_FORMAT, field_value};
 use super::screen::{ADD_FIELDS, ChoresScreen, InputKind, Mode, View};
-use crate::ui::render_prompt;
+use crate::ui::{CellText, left, render_prompt, table, table_row};
 
 pub fn arrow(desc: bool) -> &'static str {
     if desc { "↓" } else { "↑" }
@@ -23,28 +23,28 @@ pub fn status(screen: &ChoresScreen) -> String {
 
 /// Column widths: fixed-size columns get what they need, the flexible one gets the rest.
 fn widths(view: View, total: u16) -> Vec<Constraint> {
-    // 1 for the row marker + 1 between each of the 5 columns.
-    let spacing = 1 + 4;
+    // 1 between each of the 5 columns. Fixed columns fit their widest value plus the "|> " marker.
+    let spacing = 4;
     match view {
         View::Active => {
-            let name = total.saturating_sub(10 + 5 + 8 + 12 + spacing);
-            [name, 10, 5, 8, 12].map(Constraint::Length).to_vec()
+            let name = total.saturating_sub(13 + 5 + 8 + 12 + spacing);
+            [name, 13, 5, 8, 12].map(Constraint::Length).to_vec()
         }
         View::Done => {
-            let name = total.saturating_sub(16 + 10 + 5 + 8 + spacing);
-            [name, 16, 10, 5, 8].map(Constraint::Length).to_vec()
+            let name = total.saturating_sub(19 + 13 + 5 + 8 + spacing);
+            [name, 19, 13, 5, 8].map(Constraint::Length).to_vec()
         }
     }
 }
 
-fn chore_cell(c: &Chore, field: Field, highlight_due: Option<NaiveDate>) -> Cell<'static> {
+fn chore_cell(c: &Chore, field: Field, highlight_due: Option<NaiveDate>) -> CellText {
     if field == Field::Instructions {
-        return Cell::from(if c.instructions.trim().is_empty() { "" } else { "[file]" });
+        return left(if c.instructions.trim().is_empty() { "" } else { "[file]" });
     }
-    let cell = Cell::from(field_value(c, field));
+    let cell = left(field_value(c, field));
     match (field, c.due, highlight_due) {
-        (Field::Due, Some(due), Some(today)) if due < today => cell.fg(Color::Red),
-        (Field::Due, Some(due), Some(today)) if due == today => cell.fg(Color::Yellow),
+        (Field::Due, Some(due), Some(today)) if due < today => cell.style(Color::Red),
+        (Field::Due, Some(due), Some(today)) if due == today => cell.style(Color::Yellow),
         _ => cell,
     }
 }
@@ -59,34 +59,33 @@ pub fn render_body(frame: &mut Frame, screen: &mut ChoresScreen, today: NaiveDat
     }))
     .style(Style::new().bold().underlined());
 
+    let (row, col) = (screen.row(), screen.col());
+    let marked = |i: usize| (i == row).then_some(col);
     let rows: Vec<Row> = match view {
         View::Active => screen
             .store
             .chores
             .iter()
-            .map(|c| Row::new(cols.iter().map(|&f| chore_cell(c, f, Some(today)))))
+            .enumerate()
+            .map(|(i, c)| table_row(cols.iter().map(|&f| chore_cell(c, f, Some(today))).collect(), marked(i)))
             .collect(),
         View::Done => screen
             .store
             .done
             .iter()
-            .map(|d| {
-                Row::new(cols.iter().map(|&f| match f {
-                    Field::Completed => Cell::from(d.completed_at.format(STAMP_FORMAT).to_string()),
+            .enumerate()
+            .map(|(i, d)| {
+                let cells = cols.iter().map(|&f| match f {
+                    Field::Completed => left(d.completed_at.format(STAMP_FORMAT).to_string()),
                     f => chore_cell(&d.chore, f, None),
-                }))
+                });
+                table_row(cells.collect(), marked(i))
             })
             .collect(),
     };
     let empty = rows.is_empty();
 
-    let table = Table::new(rows, widths(view, area.width))
-        .header(header)
-        .column_spacing(1)
-        .highlight_symbol("›")
-        .highlight_spacing(HighlightSpacing::Always)
-        .row_highlight_style(Style::new().bold())
-        .cell_highlight_style(Style::new().reversed().bold());
+    let table = table(rows, widths(view, area.width), header);
     frame.render_stateful_widget(table, area, &mut screen.tables[view.index()]);
 
     if empty && area.height > 2 {

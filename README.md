@@ -144,7 +144,8 @@ text is stored in the database (`recipes.instructions`). Saving an empty file re
 
 ## Ingredients
 
-All foods with their nutrition per 100 g, household measures and the number of recipes using them.
+All foods with their nutrition per 100 g, household measures (`[file]` when there are some) and
+the number of recipes using them.
 Fineli foods are read-only; your own foods (marked `own`) can be edited and are used exactly like
 Fineli foods in recipes.
 
@@ -161,6 +162,7 @@ as your own, editable food.
 | `a`              | add your own food                                               |
 | `c`              | copy the food under the cursor as your own                      |
 | `e`              | edit the cell under the cursor (own foods)                      |
+| `o`              | open the measures in your editor, one `unit grams` per line (also `e` on the Measures column; Fineli measures are view-only) |
 | `d`              | delete an own food (only when no recipe uses it)                |
 | `PgUp`/`PgDn`, `Ctrl-U`/`Ctrl-D` | move a page                                     |
 

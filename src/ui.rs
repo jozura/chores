@@ -3,9 +3,9 @@
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Stylize};
+use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Cell, Paragraph, Row, Table};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, Screen, Tab};
@@ -94,6 +94,54 @@ fn render_help(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(Paragraph::new(lines), area);
 }
 
+// ---------------------------------------------------------------- tables
+
+/// A table cell before it's built: its text, alignment and style.
+pub struct CellText {
+    text: String,
+    right: bool,
+    style: Style,
+}
+
+/// A left-aligned cell.
+pub fn left(text: impl Into<String>) -> CellText {
+    CellText { text: text.into(), right: false, style: Style::new() }
+}
+
+/// A right-aligned cell (numbers).
+pub fn right(text: impl Into<String>) -> CellText {
+    CellText { text: text.into(), right: true, style: Style::new() }
+}
+
+impl CellText {
+    pub fn style(mut self, style: impl Into<Style>) -> Self {
+        self.style = style.into();
+        self
+    }
+}
+
+/// Put in front of the selected cell's text. Columns are sized to fit it.
+pub const MARKER: &str = "|> ";
+
+/// Builds a row. On the selected row, `marked` is the selected column: its text gets a bold
+/// `MARKER` in front (the whole row is shown in reverse colours by `table`).
+pub fn table_row(cells: Vec<CellText>, marked: Option<usize>) -> Row<'static> {
+    Row::new(cells.into_iter().enumerate().map(|(i, c)| {
+        let line = if marked == Some(i) {
+            Line::from(vec![Span::from(MARKER).bold(), Span::from(c.text)])
+        } else {
+            Line::from(c.text)
+        };
+        let line = if c.right { line.right_aligned() } else { line };
+        Cell::from(line).style(c.style)
+    }))
+}
+
+/// The table look shared by every screen: the selected row in reverse colours.
+pub fn table<'a>(rows: Vec<Row<'a>>, widths: Vec<Constraint>, header: Row<'a>) -> Table<'a> {
+    Table::new(rows, widths).header(header).column_spacing(1).row_highlight_style(Style::new().reversed())
+}
+
 /// Draws `label` followed by an editable line, with the terminal cursor in it.
 pub fn render_prompt(frame: &mut Frame, area: Rect, label: &str, line: &LineEdit) {
     let x = area.x as usize + label.width() + line.cursor_width();
@@ -139,12 +187,34 @@ mod tests {
     }
 
     #[test]
+    fn selected_row_is_reversed_and_selected_cell_marked() {
+        let mut h = Harness::new();
+        h.chars("aTiskit");
+        for _ in crate::chores::screen::ADD_FIELDS {
+            h.key(KeyCode::Enter);
+        }
+        h.chars("l"); // the Due column
+        let mut term = Terminal::new(TestBackend::new(80, 8)).unwrap();
+        term.draw(|f| render(f, &mut h.app)).unwrap();
+        let buf = term.backend().buffer();
+        let line: String = (0..80).map(|x| buf[(x, 2)].symbol()).collect();
+        assert!(line.starts_with("Tiskit") && line.contains("|> 2026-12-14 "), "{line}");
+        let has = |x: u16, y: u16, m: ratatui::style::Modifier| buf[(x, y)].modifier.contains(m);
+        use ratatui::style::Modifier;
+        assert!((0..80).all(|x| has(x, 2, Modifier::REVERSED)), "whole row reversed");
+        assert!(!has(0, 1, Modifier::REVERSED), "header not reversed");
+        let at = line.find("|>").unwrap() as u16;
+        assert!(has(at, 2, Modifier::BOLD) && has(at + 1, 2, Modifier::BOLD), "marker is bold");
+        assert!(!has(at + 3, 2, Modifier::BOLD), "the value itself is not");
+    }
+
+    #[test]
     fn renders_recipe_tree_and_autocomplete() {
         let mut h = Harness::with_foods();
         h.chars("3a").enter("Letut").enter("4");
         h.chars("maito").key(KeyCode::Enter).enter("5 dl");
         h.chars("mai");
-        let s = screen(&mut h.app, 100, 14);
+        let s = screen(&mut h.app, 120, 14);
         let text = s.join("\n");
         assert!(s[2].contains("▾ Letut (1)") && s[2].contains("4 serv"), "{text}");
         assert!(s[3].contains("    Maito, rasvaton") && s[3].contains("5 dl") && s[3].contains("515"), "{text}");

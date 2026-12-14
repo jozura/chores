@@ -296,6 +296,28 @@ pub fn parse_measures(s: &str) -> Result<Vec<(String, f64)>, String> {
     Ok(out)
 }
 
+/// Measures as a text file for the editor: one `unit grams` per line, after a `#` comment header.
+pub fn measures_file(food: &str, units: &FoodUnits, read_only: bool) -> String {
+    let names: Vec<&str> = UNITS.iter().filter(|u| u.measures[0].0 != "G").map(|u| u.token).collect();
+    let mut s = format!("# Measures of {food}: grams per unit, one per line, e.g. \"dl 85\".\n");
+    s.push_str(&format!("# Units: {}. Lines starting with # are ignored.\n", names.join(", ")));
+    if read_only {
+        s.push_str("# This is Fineli data and can't be changed; press c in the app to make an editable copy.\n");
+    }
+    for m in format_measures(units).split(", ").filter(|m| !m.is_empty()) {
+        s.push_str(m);
+        s.push('\n');
+    }
+    s
+}
+
+/// Parses a file written by `measures_file` (after editing).
+pub fn parse_measures_file(text: &str) -> Result<Vec<(String, f64)>, String> {
+    let lines: Vec<&str> =
+        text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+    parse_measures(&lines.join(", "))
+}
+
 /// `2` / `1.5` / `0.25`: no trailing zeros.
 pub fn format_number(x: f64) -> String {
     let s = format!("{x:.2}");
@@ -346,6 +368,22 @@ mod tests {
         assert!(parse_measures("dl 0").is_err());
         assert_eq!(parse_measures("dl 80, dl 85").unwrap(), [("DL".into(), 85.0)], "last one wins");
         assert_eq!(parse_measures("dl 85,kpl 60").unwrap().len(), 2, "a comma after a number still separates");
+    }
+
+    #[test]
+    fn measures_file_round_trip() {
+        let units = parse_measures("dl 85, kpl 60, rkl 12,5").unwrap();
+        let file = measures_file("Sokeri", &units, false);
+        assert!(file.starts_with("# Measures of Sokeri"));
+        assert!(file.ends_with("\ndl 85\nrkl 12.5\nkpl 60\n"), "{file}");
+        let mut back = parse_measures_file(&file).unwrap();
+        let mut orig = units.clone();
+        back.sort_by(|a, b| a.0.cmp(&b.0));
+        orig.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(back, orig);
+        assert_eq!(parse_measures_file("# only comments\n\n").unwrap(), []);
+        assert!(parse_measures_file("dl\n").is_err());
+        assert!(measures_file("X", &[], true).contains("can't be changed"));
     }
 
     #[test]

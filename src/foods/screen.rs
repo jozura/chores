@@ -5,12 +5,14 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::widgets::TableState;
 
 use super::db::FoodDraft;
-use super::model::{Nutrient, format_measures, format_number, parse_measures, parse_value};
+use super::model::{Nutrient, format_measures, format_number, measures_file, parse_measures, parse_value};
 use super::search::{Food, FoodIndex};
-use crate::app::Ctx;
+use crate::app::{Ctx, EditRequest, EditTarget};
 use crate::widgets::line_edit::LineEdit;
 
 pub const COLUMNS: [&str; 10] = ["Name", "Source", "kcal", "Protein", "Carbs", "Fat", "Fibre", "Salt", "Measures", "Used"];
+/// Index of the Measures column, which opens in the editor.
+pub const MEASURES_COL: usize = 8;
 
 pub const HELP: &[&str] = &[
     "Ingredients (nutrition per 100 g)",
@@ -19,6 +21,7 @@ pub const HELP: &[&str] = &[
     "  a                   add your own food: name, nutrients per 100 g, measures",
     "  c                   copy the food under the cursor as your own, editable food",
     "  e                   edit the cell under the cursor (own foods only)",
+    "  o                   open the measures in $EDITOR (also e on Measures; Fineli ones are view-only)",
     "  d                   delete an own food that no recipe uses",
     "  PgUp / PgDn         move a page;  Measures: e.g. \"dl 85, kpl 60\" = grams per dl / piece",
 ];
@@ -245,6 +248,7 @@ impl FoodsScreen {
                 }
             }
             KeyCode::Char('e') => self.start_edit(ctx),
+            KeyCode::Char('o') => self.open_measures(ctx),
             KeyCode::Char('d') => match self.selected_id().and_then(|id| ctx.foods.get(id)) {
                 None => {}
                 Some(f) if !f.custom => ctx.error("Fineli foods can't be deleted"),
@@ -285,7 +289,20 @@ impl FoodsScreen {
         }
     }
 
+    /// Asks the app to open the selected food's measures in the editor.
+    fn open_measures(&mut self, ctx: &mut Ctx) {
+        let Some(food) = self.selected_id().and_then(|id| ctx.foods.get(id)) else { return };
+        ctx.edit_request = Some(EditRequest {
+            target: EditTarget::FoodMeasures(food.id),
+            title: food.name.clone(),
+            text: measures_file(&food.name, &food.units, !food.custom),
+        });
+    }
+
     fn start_edit(&mut self, ctx: &mut Ctx) {
+        if self.col() == MEASURES_COL {
+            return self.open_measures(ctx);
+        }
         let Some(food) = self.selected_id().and_then(|id| ctx.foods.get(id)) else { return };
         if !food.custom {
             return ctx.error("Fineli foods are read-only; press c to make your own editable copy");
@@ -443,6 +460,39 @@ mod tests {
         assert!(h.app.message.as_ref().unwrap().error);
         h.chars("ff");
         assert_eq!(names(&h), ["Kaurajuoma, Oatly"]);
+    }
+
+    #[test]
+    fn measures_open_in_the_editor() {
+        use crate::app::EditOutcome;
+        let mut h = h();
+        h.chars("a").enter("Oma").enter("50");
+        for _ in 1..Nutrient::ALL.len() {
+            h.enter("");
+        }
+        h.enter("dl 100");
+        h.chars("$h"); // the Measures column
+        h.chars("e");
+        let req = h.app.edit_request.take().expect("editor requested");
+        assert!(req.text.ends_with("\ndl 100\n"), "{}", req.text);
+        let edited = format!("{}kpl 60\n", req.text);
+        h.app.finish_edit(req, Ok(EditOutcome::Changed(edited)));
+        assert_eq!(selected(&h).units.len(), 2, "{:?}", h.app.message);
+
+        // A typo is reported and nothing changes.
+        h.chars("o");
+        let req = h.app.edit_request.take().unwrap();
+        h.app.finish_edit(req, Ok(EditOutcome::Changed("cup 5\n".into())));
+        assert!(h.app.message.as_ref().unwrap().error);
+        assert_eq!(selected(&h).units.len(), 2);
+
+        // Fineli measures are view-only.
+        h.chars("/sokeri").key(KeyCode::Enter).chars("o");
+        let req = h.app.edit_request.take().unwrap();
+        assert!(req.text.contains("can't be changed"));
+        h.app.finish_edit(req, Ok(EditOutcome::Changed("dl 1\n".into())));
+        assert!(h.app.message.as_ref().unwrap().text.contains("read-only"));
+        assert_eq!(selected(&h).units.len(), 3);
     }
 
     #[test]

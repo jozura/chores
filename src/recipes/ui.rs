@@ -4,11 +4,11 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Style, Stylize};
 use ratatui::text::Line;
-use ratatui::widgets::{Cell, HighlightSpacing, Paragraph, Row, Table};
+use ratatui::widgets::{Cell, Paragraph, Row};
 
 use crate::foods::model::{Nutrients, available_units};
 use super::screen::{COLUMNS, Mode, Prompt, RecipesScreen, RowRef, Target};
-use crate::ui::render_prompt;
+use crate::ui::{CellText, left, render_prompt, right, table, table_row};
 
 /// Extra text for the tab bar.
 pub fn status(screen: &RecipesScreen) -> String {
@@ -16,25 +16,22 @@ pub fn status(screen: &RecipesScreen) -> String {
 }
 
 fn widths(total: u16) -> Vec<Constraint> {
-    // Amount, g, kcal, Protein, Carbs, Fat, Fibre, Salt, Instructions; plus the marker and 9 gaps.
-    let fixed = [10, 6, 6, 7, 6, 5, 6, 5, 12];
-    let name = total.saturating_sub(fixed.iter().sum::<u16>() + 1 + 9).max(10);
+    // Amount, g, kcal, Protein, Carbs, Fat, Fibre, Salt, Instructions; plus 9 gaps.
+    // Each fits its widest usual value plus the "|> " marker of the selected cell.
+    let fixed = [10, 7, 7, 8, 8, 7, 7, 7, 12];
+    let name = total.saturating_sub(fixed.iter().sum::<u16>() + 9).max(10);
     std::iter::once(name).chain(fixed).map(Constraint::Length).collect()
 }
 
-fn number(text: String) -> Cell<'static> {
-    Cell::from(Line::from(text).right_aligned())
-}
-
-fn value_cells(grams: f64, n: Nutrients) -> [Cell<'static>; 7] {
+fn value_cells(grams: f64, n: Nutrients) -> [CellText; 7] {
     [
-        number(format!("{grams:.0}")),
-        number(format!("{:.0}", n.kcal)),
-        number(format!("{:.1}", n.protein)),
-        number(format!("{:.1}", n.carbs)),
-        number(format!("{:.1}", n.fat)),
-        number(format!("{:.1}", n.fibre)),
-        number(format!("{:.1}", n.salt)),
+        right(format!("{grams:.0}")),
+        right(format!("{:.0}", n.kcal)),
+        right(format!("{:.1}", n.protein)),
+        right(format!("{:.1}", n.carbs)),
+        right(format!("{:.1}", n.fat)),
+        right(format!("{:.1}", n.fibre)),
+        right(format!("{:.1}", n.salt)),
     ]
 }
 
@@ -54,26 +51,31 @@ pub fn render_body(frame: &mut Frame, screen: &mut RecipesScreen, area: Rect) {
     }))
     .style(Style::new().bold().underlined());
 
+    let (selected, col) = (screen.row(), screen.col());
     let rows: Vec<Row> = screen
         .rows()
         .into_iter()
-        .map(|row| match row {
+        .enumerate()
+        .map(|(i, row)| (row, (i == selected).then_some(col)))
+        .map(|(row, marked)| match row {
             RowRef::Recipe(ri) => {
                 let r = &screen.recipes[ri];
                 let div = if screen.per_serving { f64::from(r.servings) } else { 1.0 };
                 let marker = if screen.expanded.contains(&r.id) { "▾" } else { "▸" };
                 let name = format!("{marker} {} ({})", r.name, r.ingredients.len());
                 let serv = format!("{} serv", r.servings);
-                let cells = [Cell::from(name), Cell::from(serv)].into_iter();
-                let file = Cell::from(if r.instructions.trim().is_empty() { "" } else { "[file]" });
-                Row::new(cells.chain(value_cells(r.grams() / div, r.nutrients().scaled(1.0 / div))).chain([file])).bold()
+                let file = left(if r.instructions.trim().is_empty() { "" } else { "[file]" });
+                let cells = [left(name), left(serv)].into_iter();
+                let cells = cells.chain(value_cells(r.grams() / div, r.nutrients().scaled(1.0 / div))).chain([file]);
+                table_row(cells.collect(), marked).bold()
             }
             RowRef::Ingredient(ri, ii) => {
                 let r = &screen.recipes[ri];
                 let i = &r.ingredients[ii];
                 let div = if screen.per_serving { f64::from(r.servings) } else { 1.0 };
-                let cells = [Cell::from(format!("    {}", i.food_name)), Cell::from(i.amount.to_string())].into_iter();
-                Row::new(cells.chain(value_cells(i.grams / div, i.nutrients().scaled(1.0 / div))))
+                let cells = [left(format!("    {}", i.food_name)), left(i.amount.to_string())].into_iter();
+                let cells = cells.chain(value_cells(i.grams / div, i.nutrients().scaled(1.0 / div))).chain([left("")]);
+                table_row(cells.collect(), marked)
             }
         })
         .collect();
@@ -83,13 +85,7 @@ pub fn render_body(frame: &mut Frame, screen: &mut RecipesScreen, area: Rect) {
     let offset = screen.table.offset_mut();
     *offset = (*offset).min(rows.len().saturating_sub(visible));
 
-    let table = Table::new(rows, widths(area.width))
-        .header(header)
-        .column_spacing(1)
-        .highlight_symbol("›")
-        .highlight_spacing(HighlightSpacing::Always)
-        .row_highlight_style(Style::new().bold())
-        .cell_highlight_style(Style::new().reversed().bold());
+    let table = table(rows, widths(area.width), header);
     frame.render_stateful_widget(table, area, &mut screen.table);
 
     if empty && area.height > 2 {

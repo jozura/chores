@@ -7,6 +7,8 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::chores::screen::{ChoresScreen, View};
 use crate::db::Db;
+use crate::foods::db::FoodWrite;
+use crate::foods::model::parse_measures_file;
 use crate::foods::screen::FoodsScreen;
 use crate::foods::search::FoodIndex;
 use crate::recipes::screen::RecipesScreen;
@@ -31,6 +33,18 @@ pub struct EditRequest {
 pub enum EditTarget {
     ChoreInstructions(i64),
     RecipeInstructions(i64),
+    /// Household measures of a food, one `unit grams` per line.
+    FoodMeasures(i64),
+}
+
+impl EditTarget {
+    /// What is being edited, for messages.
+    fn what(self) -> &'static str {
+        match self {
+            EditTarget::ChoreInstructions(_) | EditTarget::RecipeInstructions(_) => "instructions",
+            EditTarget::FoodMeasures(_) => "measures",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -251,15 +265,35 @@ impl App {
                         .db
                         .set_recipe_instructions(id, new)
                         .and_then(|()| self.recipes.refresh(&self.db)),
+                    EditTarget::FoodMeasures(id) => self.save_measures(id, new),
+                };
+                let what = req.target.what();
+                // Measures files have `#` comment lines; instructions are Markdown, where `#` is a heading.
+                let removed = match req.target {
+                    EditTarget::FoodMeasures(_) => parse_measures_file(new).is_ok_and(|m| m.is_empty()),
+                    _ => new.is_empty(),
                 };
                 match saved {
-                    Err(e) => (format!("Database error: {e:#}"), true),
-                    Ok(()) if new.is_empty() => (format!("Removed the instructions of \"{}\"", req.title), false),
-                    Ok(()) => (format!("Saved the instructions of \"{}\"", req.title), false),
+                    Err(e) => (format!("{e:#}; \"{}\" not changed", req.title), true),
+                    Ok(()) if removed => (format!("Removed the {what} of \"{}\"", req.title), false),
+                    Ok(()) => (format!("Saved the {what} of \"{}\"", req.title), false),
                 }
             }
         };
         self.message = Some(Message { text, error });
+    }
+
+    /// Saves an edited measures file (own foods only) and reloads the catalog.
+    fn save_measures(&mut self, id: i64, text: &str) -> Result<()> {
+        let Some(food) = self.foods.get(id) else { anyhow::bail!("the food no longer exists") };
+        if !food.custom {
+            anyhow::bail!("Fineli data is read-only; press c to make an editable copy");
+        }
+        let units = parse_measures_file(text).map_err(anyhow::Error::msg)?;
+        let write = FoodWrite { units: Some(units), ..FoodWrite::default() };
+        crate::foods::db::update_custom_food(&self.db.conn, id, &write)?;
+        self.reload_foods();
+        Ok(())
     }
 
     /// App-wide keys, available when no prompt is open. Returns whether the key was used.
