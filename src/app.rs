@@ -29,6 +29,7 @@ pub struct EditRequest {
 /// Where edited text is saved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditTarget {
+    ChoreInstructions(i64),
     RecipeInstructions(i64),
 }
 
@@ -242,6 +243,10 @@ impl App {
             Ok(EditOutcome::Changed(new)) => {
                 let new = new.trim_end();
                 let saved = match req.target {
+                    EditTarget::ChoreInstructions(id) => self
+                        .db
+                        .set_chore_instructions(id, new)
+                        .and_then(|()| self.chores.refresh(&self.db)),
                     EditTarget::RecipeInstructions(id) => self
                         .db
                         .set_recipe_instructions(id, new)

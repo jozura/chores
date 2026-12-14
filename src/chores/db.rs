@@ -12,12 +12,12 @@ const DATETIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 impl Db {
     pub fn load_chores(&self) -> Result<Store> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, name, description, due, priority, repeat FROM chores WHERE status = 'active'",
+            "SELECT id, name, instructions, due, priority, repeat FROM chores WHERE status = 'active'",
         )?;
         let chores = stmt.query_map([], chore_from_row)?.collect::<rusqlite::Result<_>>()?;
 
         let mut stmt = self.conn.prepare(
-            "SELECT c.id, c.name, c.description, k.due_before, c.priority, c.repeat, k.id, k.completed_at
+            "SELECT c.id, c.name, c.instructions, k.due_before, c.priority, c.repeat, k.id, k.completed_at
              FROM chore_completions k JOIN chores c ON c.id = k.chore_id",
         )?;
         let done = stmt
@@ -35,9 +35,16 @@ impl Db {
 
     pub fn update_chore(&mut self, c: &Chore) -> Result<()> {
         self.conn.execute(
-            "UPDATE chores SET name = ?2, description = ?3, due = ?4, priority = ?5, repeat = ?6 WHERE id = ?1",
-            params![c.id, c.name, c.description, date_sql(c.due), c.priority, c.repeat.map(|r| r.to_string())],
+            "UPDATE chores SET name = ?2, instructions = ?3, due = ?4, priority = ?5, repeat = ?6 WHERE id = ?1",
+            params![c.id, c.name, c.instructions, date_sql(c.due), c.priority, c.repeat.map(|r| r.to_string())],
         )?;
+        Ok(())
+    }
+
+    pub fn set_chore_instructions(&mut self, id: i64, instructions: &str) -> Result<()> {
+        if self.conn.execute("UPDATE chores SET instructions = ?2 WHERE id = ?1", params![id, instructions])? == 0 {
+            anyhow::bail!("chore {id} no longer exists");
+        }
         Ok(())
     }
 
@@ -101,8 +108,8 @@ impl Db {
 
 pub fn insert_chore(conn: &Connection, c: &Chore, status: &str) -> Result<i64> {
     conn.execute(
-        "INSERT INTO chores (name, description, due, priority, repeat, status) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![c.name, c.description, date_sql(c.due), c.priority, c.repeat.map(|r| r.to_string()), status],
+        "INSERT INTO chores (name, instructions, due, priority, repeat, status) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![c.name, c.instructions, date_sql(c.due), c.priority, c.repeat.map(|r| r.to_string()), status],
     )?;
     Ok(conn.last_insert_rowid())
 }
@@ -146,12 +153,12 @@ fn datetime_col(row: &Row, idx: usize) -> rusqlite::Result<NaiveDateTime> {
     NaiveDateTime::parse_from_str(&s, DATETIME_FORMAT).map_err(|_| bad_column(idx, format!("invalid time {s:?}")))
 }
 
-/// Reads `id, name, description, due, priority, repeat` from columns 0..6.
+/// Reads `id, name, instructions, due, priority, repeat` from columns 0..6.
 fn chore_from_row(row: &Row) -> rusqlite::Result<Chore> {
     Ok(Chore {
         id: row.get(0)?,
         name: row.get(1)?,
-        description: row.get(2)?,
+        instructions: row.get(2)?,
         due: date_col(row, 3)?,
         priority: row.get(4)?,
         repeat: repeat_col(row, 5)?,
@@ -193,7 +200,7 @@ mod tests {
         let mut c = db.load_chores().unwrap().chores[0].clone();
         assert_eq!(c.id, id);
         assert_eq!(c.repeat.unwrap().to_string(), "1d");
-        c.description = "Kitchen".into();
+        c.instructions = "Kitchen".into();
         c.priority = 99;
         c.due = None;
         db.update_chore(&c).unwrap();

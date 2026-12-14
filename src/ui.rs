@@ -15,7 +15,7 @@ use crate::{chores, foods, recipes};
 const HELP: &[&str] = &[
     "Everywhere",
     "  1 2 3 4 / Tab       switch tabs: chores, completed chores, recipes, ingredients",
-    "  h j k l / arrows    move between cells;  g / G  first / last row",
+    "  h j k l / arrows    move between cells;  g / G  first / last row;  0 / $  first / last column",
     "  ?                   this help;  q / Ctrl-C  quit",
 ];
 
@@ -120,16 +120,22 @@ mod tests {
     }
 
     #[test]
-    fn renders_chores_with_description_last() {
+    fn renders_chores_with_instructions_last() {
         let mut h = Harness::new();
-        h.chars("aTiskit äö").key(KeyCode::Enter).enter("Kitchen");
-        for _ in 0..3 {
+        h.chars("aTiskit äö");
+        for _ in crate::chores::screen::ADD_FIELDS {
             h.key(KeyCode::Enter);
         }
         let s = screen(&mut h.app, 80, 8);
         assert!(s[0].contains("1 Chores (1)") && s[0].contains("3 Recipes (0)"), "{}", s[0]);
-        assert!(s[1].find("Due").unwrap() < s[1].find("Description").unwrap(), "{}", s[1]);
-        assert!(s[2].contains("Tiskit äö") && s[2].contains("Kitchen"), "{}", s[2]);
+        assert!(s[1].find("Due").unwrap() < s[1].find("Instructions").unwrap(), "{}", s[1]);
+        assert!(s[2].contains("Tiskit äö") && !s[2].contains("[file]"), "{}", s[2]);
+
+        h.chars("o");
+        let req = h.app.edit_request.take().unwrap();
+        h.app.finish_edit(req, Ok(crate::app::EditOutcome::Changed("Pese.".into())));
+        let s = screen(&mut h.app, 80, 8);
+        assert!(s[2].trim_end().ends_with("[file]"), "{}", s[2]);
     }
 
     #[test]

@@ -107,7 +107,7 @@ pub struct Chore {
     /// Database row id (0 for a chore that hasn't been saved yet).
     pub id: i64,
     pub name: String,
-    pub description: String,
+    pub instructions: String,
     pub due: Option<NaiveDate>,
     pub priority: u8,
     pub repeat: Option<Repeat>,
@@ -119,7 +119,7 @@ impl Chore {
         Chore {
             id: 0,
             name: String::new(),
-            description: String::new(),
+            instructions: String::new(),
             due: Some(today),
             priority: DEFAULT_PRIORITY,
             repeat: None,
@@ -142,7 +142,7 @@ pub struct Done {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
     Name,
-    Description,
+    Instructions,
     Due,
     Priority,
     Repeat,
@@ -153,7 +153,7 @@ impl Field {
     pub fn title(self) -> &'static str {
         match self {
             Field::Name => "Name",
-            Field::Description => "Description",
+            Field::Instructions => "Instructions",
             Field::Due => "Due",
             Field::Priority => "Pri",
             Field::Repeat => "Repeat",
@@ -164,7 +164,7 @@ impl Field {
     pub fn prompt(self) -> &'static str {
         match self {
             Field::Name => "Name: ",
-            Field::Description => "Description (optional): ",
+            Field::Instructions => "Instructions: ",
             Field::Due => "Due date YYYY-MM-DD (empty = none): ",
             Field::Priority => "Priority 1-99 (99 = highest): ",
             Field::Repeat => "Repeat, e.g. 3d 2w 1m 1y (empty = none): ",
@@ -182,7 +182,7 @@ impl Field {
 pub fn field_value(c: &Chore, field: Field) -> String {
     match field {
         Field::Name => c.name.clone(),
-        Field::Description => c.description.clone(),
+        Field::Instructions => c.instructions.clone(),
         Field::Due => c.due.map(|d| d.format(DATE_FORMAT).to_string()).unwrap_or_default(),
         Field::Priority => c.priority.to_string(),
         Field::Repeat => c.repeat.map(|r| r.to_string()).unwrap_or_default(),
@@ -213,7 +213,7 @@ pub fn set_field(c: &mut Chore, field: Field, raw: &str) -> Result<(), &'static 
     match field {
         Field::Name if s.is_empty() => return Err("Name cannot be empty"),
         Field::Name => c.name = s.to_string(),
-        Field::Description => c.description = s.to_string(),
+        Field::Instructions => c.instructions = s.to_string(),
         Field::Due if s.is_empty() => c.due = None,
         Field::Due => {
             c.due = Some(parse_date(s).ok_or("Invalid date: use YYYY-MM-DD, e.g. 2026-12-31")?)
@@ -259,9 +259,9 @@ fn cmp_text(a: &str, b: &str) -> Ordering {
 fn cmp_field(a: &Chore, b: &Chore, field: Field, desc: bool) -> Ordering {
     match field {
         Field::Name => dir(cmp_text(&a.name, &b.name), desc),
-        Field::Description => {
+        Field::Instructions => {
             let opt = |s: &str| (!s.is_empty()).then(|| s.to_lowercase());
-            cmp_opt(opt(&a.description), opt(&b.description), desc)
+            cmp_opt(opt(&a.instructions), opt(&b.instructions), desc)
         }
         Field::Due => cmp_opt(a.due, b.due, desc),
         Field::Priority => dir(a.priority.cmp(&b.priority), desc),

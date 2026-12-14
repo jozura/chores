@@ -5,22 +5,23 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::widgets::TableState;
 
 use super::model::{Chore, DATE_FORMAT, Field, Sort, Store, field_value, set_field};
-use crate::app::Ctx;
+use crate::app::{Ctx, EditRequest, EditTarget};
 use crate::db::Db;
 use crate::widgets::line_edit::LineEdit;
 
 /// Columns of the active chores table, left to right.
-pub const ACTIVE_COLUMNS: [Field; 5] = [Field::Name, Field::Due, Field::Priority, Field::Repeat, Field::Description];
+pub const ACTIVE_COLUMNS: [Field; 5] = [Field::Name, Field::Due, Field::Priority, Field::Repeat, Field::Instructions];
 /// Columns of the completed chores table, left to right.
 pub const DONE_COLUMNS: [Field; 5] = [Field::Name, Field::Completed, Field::Due, Field::Priority, Field::Repeat];
-/// Order in which `a` prompts for fields.
-pub const ADD_FIELDS: [Field; 5] = [Field::Name, Field::Description, Field::Due, Field::Priority, Field::Repeat];
+/// Order in which `a` prompts for fields. (Instructions are edited in $EDITOR with `o`.)
+pub const ADD_FIELDS: [Field; 4] = [Field::Name, Field::Due, Field::Priority, Field::Repeat];
 
 pub const HELP: &[&str] = &[
     "Active chores",
     "  a                   add a chore (Enter accepts each default, Esc cancels)",
     "  e                   edit the cell under the cursor",
     "  c / Space           complete; repeating chores come back due <repeat> from today",
+    "  o                   open the chore's instructions in $EDITOR (quit the editor to return)",
     "  d                   delete",
     "  s                   sort by the current column (again to reverse)",
     "Completed chores",
@@ -165,6 +166,14 @@ impl ChoresScreen {
         self.sort_and_select((focus.or(chore), done));
     }
 
+    /// Reloads after a change made outside the screen (e.g. instructions saved from the editor).
+    pub fn refresh(&mut self, db: &Db) -> Result<()> {
+        let (chore, done) = self.selection();
+        self.store = db.load_chores()?;
+        self.sort_and_select((chore, done));
+        Ok(())
+    }
+
     /// Reloads from the database, like `resort`.
     fn reload(&mut self, ctx: &mut Ctx, focus: Option<i64>) {
         let (chore, done) = self.selection();
@@ -213,15 +222,18 @@ impl ChoresScreen {
             KeyCode::Char('k') | KeyCode::Up => self.set_row(self.row().saturating_sub(1)),
             KeyCode::Char('h') | KeyCode::Left => self.set_col(self.col().saturating_sub(1)),
             KeyCode::Char('l') | KeyCode::Right => self.set_col((self.col() + 1).min(ncols - 1)),
+            KeyCode::Char('0') => self.set_col(0),
+            KeyCode::Char('$') => self.set_col(ncols - 1),
             KeyCode::Char('g') | KeyCode::Home => self.set_row(0),
             KeyCode::Char('G') | KeyCode::End => self.set_row(n.saturating_sub(1)),
             KeyCode::Char('s') => self.sort_by_column(ctx),
             KeyCode::Char('d') if n > 0 => self.mode = Mode::ConfirmDelete,
             KeyCode::Char('a') => self.start_add(ctx),
             KeyCode::Char('e') => match self.view {
-                View::Active => self.start_edit(),
+                View::Active => self.start_edit(ctx),
                 View::Done => ctx.error("Completed records can't be edited (u restores the chore)"),
             },
+            KeyCode::Char('o') => self.open_instructions(ctx),
             KeyCode::Char('c' | ' ') => match self.view {
                 View::Active => self.complete(ctx),
                 View::Done => ctx.error("Already completed; press u to restore"),
@@ -246,9 +258,27 @@ impl ChoresScreen {
         });
     }
 
-    fn start_edit(&mut self) {
+    /// Asks the app to open the selected chore's instructions in the editor.
+    /// Works in both views: a completion record opens its chore's instructions.
+    fn open_instructions(&mut self, ctx: &mut Ctx) {
+        let chore = match self.view {
+            View::Active => self.store.chores.get(self.row()),
+            View::Done => self.store.done.get(self.row()).map(|d| &d.chore),
+        };
+        let Some(chore) = chore else { return ctx.error("No chore selected") };
+        ctx.edit_request = Some(EditRequest {
+            target: EditTarget::ChoreInstructions(chore.id),
+            title: chore.name.clone(),
+            text: chore.instructions.clone(),
+        });
+    }
+
+    fn start_edit(&mut self, ctx: &mut Ctx) {
         let Some(chore) = self.store.chores.get(self.row()) else { return };
         let field = ACTIVE_COLUMNS[self.col()];
+        if field == Field::Instructions {
+            return self.open_instructions(ctx);
+        }
         self.mode = Mode::Input(Input {
             line: LineEdit::new(field_value(chore, field)),
             kind: InputKind::Edit(chore.id),
@@ -367,7 +397,7 @@ mod tests {
     use crate::chores::model::parse_date;
 
     fn add<'a>(h: &'a mut Harness, name: &str, due: &str, priority: &str, repeat: &str) -> &'a mut Harness {
-        h.key(KeyCode::Char('a')).enter(name).enter("").enter(due).enter(priority).enter(repeat)
+        h.key(KeyCode::Char('a')).enter(name).enter(due).enter(priority).enter(repeat)
     }
 
     fn names(h: &Harness) -> Vec<&str> {
@@ -378,7 +408,7 @@ mod tests {
     fn add_with_defaults() {
         let mut h = Harness::new();
         h.chars("aDishes");
-        for _ in 0..5 {
+        for _ in ADD_FIELDS {
             h.key(KeyCode::Enter);
         }
         let c = &h.app.chores.store.chores[0];
@@ -396,7 +426,7 @@ mod tests {
         let mut h = Harness::new();
         h.chars("a").key(KeyCode::Enter);
         assert!(h.app.message.as_ref().unwrap().error, "empty name must be rejected");
-        h.enter("Dishes").enter("").enter("2026-13-01");
+        h.enter("Dishes").enter("2026-13-01");
         let Mode::Input(input) = &h.app.chores.mode else { panic!("left input mode") };
         assert_eq!(input.field, Field::Due);
         h.enter("").enter("150");
@@ -431,9 +461,29 @@ mod tests {
         // Column 2 is priority.
         h.chars("lle").enter("75");
         assert_eq!(h.app.chores.store.chores[0].priority, 75);
-        // Last column is description.
-        h.chars("lle").enter("Kitchen");
-        assert_eq!(h.app.chores.store.chores[0].description, "Kitchen");
+        // The last column, Instructions, opens the editor instead of a prompt.
+        h.chars("$e");
+        let req = h.app.edit_request.take().expect("editor requested");
+        let id = h.app.chores.store.chores[0].id;
+        assert_eq!((req.target, req.title.as_str()), (EditTarget::ChoreInstructions(id), "Dishes"));
+        h.app.finish_edit(req, Ok(crate::app::EditOutcome::Changed("Kitchen first.\n".into())));
+        assert_eq!(h.app.chores.store.chores[0].instructions, "Kitchen first.");
+        assert_eq!(h.app.chores.mode, Mode::Normal);
+
+        // o works in the completed view too, on the record's chore.
+        h.chars("c2o");
+        let req = h.app.edit_request.take().expect("editor requested");
+        assert_eq!((req.target, req.text.as_str()), (EditTarget::ChoreInstructions(id), "Kitchen first."));
+    }
+
+    #[test]
+    fn zero_and_dollar_jump_to_first_and_last_column() {
+        let mut h = Harness::new();
+        h.chars("$");
+        assert_eq!(h.app.chores.col(), ACTIVE_COLUMNS.len() - 1);
+        h.chars("0");
+        assert_eq!(h.app.chores.col(), 0);
+        assert_eq!(h.app.tab(), crate::app::Tab::Chores, "0 is not a tab key");
     }
 
     #[test]

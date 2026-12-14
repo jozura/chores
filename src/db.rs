@@ -157,6 +157,10 @@ const MIGRATIONS: &[&str] = &[
     "
     ALTER TABLE recipes ADD COLUMN instructions TEXT NOT NULL DEFAULT '';
     ",
+    // 6: a chore's description becomes its instructions, edited in $EDITOR like a recipe's
+    "
+    ALTER TABLE chores RENAME COLUMN description TO instructions;
+    ",
 ];
 
 pub struct Db {
@@ -263,15 +267,15 @@ mod tests {
         let path = dir.path().join("chores.db");
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(MIGRATIONS[0]).unwrap();
-        conn.execute("INSERT INTO chores (name) VALUES ('Dishes')", []).unwrap();
+        conn.execute("INSERT INTO chores (name, description) VALUES ('Dishes', 'Kitchen first')", []).unwrap();
         conn.pragma_update(None, "user_version", 1).unwrap();
         drop(conn);
         let (db, created) = Db::open(&path).unwrap();
         assert!(!created);
         let version: i64 = db.conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
         assert_eq!(version as usize, MIGRATIONS.len());
-        let n: i64 = db.conn.query_row("SELECT count(*) FROM chores", [], |r| r.get(0)).unwrap();
-        assert_eq!(n, 1);
+        let text: String = db.conn.query_row("SELECT instructions FROM chores", [], |r| r.get(0)).unwrap();
+        assert_eq!(text, "Kitchen first", "descriptions become instructions");
     }
 
     /// Recipes made before the food catalog (migration 3) keep their ingredients.

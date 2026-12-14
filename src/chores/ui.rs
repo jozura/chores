@@ -27,9 +27,8 @@ fn widths(view: View, total: u16) -> Vec<Constraint> {
     let spacing = 1 + 4;
     match view {
         View::Active => {
-            let avail = total.saturating_sub(10 + 5 + 8 + spacing);
-            let name = (avail * 2 / 5).clamp(avail.min(8), 30);
-            [name, 10, 5, 8, avail - name].map(Constraint::Length).to_vec()
+            let name = total.saturating_sub(10 + 5 + 8 + 12 + spacing);
+            [name, 10, 5, 8, 12].map(Constraint::Length).to_vec()
         }
         View::Done => {
             let name = total.saturating_sub(16 + 10 + 5 + 8 + spacing);
@@ -39,6 +38,9 @@ fn widths(view: View, total: u16) -> Vec<Constraint> {
 }
 
 fn chore_cell(c: &Chore, field: Field, highlight_due: Option<NaiveDate>) -> Cell<'static> {
+    if field == Field::Instructions {
+        return Cell::from(if c.instructions.trim().is_empty() { "" } else { "[file]" });
+    }
     let cell = Cell::from(field_value(c, field));
     match (field, c.due, highlight_due) {
         (Field::Due, Some(due), Some(today)) if due < today => cell.fg(Color::Red),
@@ -115,8 +117,8 @@ pub fn render_footer(frame: &mut Frame, screen: &ChoresScreen, area: Rect) {
         }
         Mode::Normal => {
             let hints = match screen.view {
-                View::Active => " a add  e edit  c complete  d delete  s sort  1-3 tabs  ? help  q quit",
-                View::Done => " u uncomplete  d delete  s sort  1-3 tabs  ? help  q quit",
+                View::Active => " a add  e edit  o instructions  c complete  d delete  s sort  1-4 tabs  ? help  q quit",
+                View::Done => " u uncomplete  o instructions  d delete  s sort  1-4 tabs  ? help  q quit",
             };
             frame.render_widget(Line::from(hints).dim(), area);
         }

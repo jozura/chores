@@ -220,6 +220,8 @@ impl FoodsScreen {
             KeyCode::Char('l') | KeyCode::Right => {
                 self.table.select_column(Some((self.col() + 1).min(COLUMNS.len() - 1)))
             }
+            KeyCode::Char('0') => self.table.select_column(Some(0)),
+            KeyCode::Char('$') => self.table.select_column(Some(COLUMNS.len() - 1)),
             KeyCode::Char('g') | KeyCode::Home => self.table.select(Some(0)),
             KeyCode::Char('G') | KeyCode::End => self.move_rows(isize::MAX),
             KeyCode::Char('/') => self.mode = Mode::Search(LineEdit::new(self.query.clone())),
@@ -464,7 +466,7 @@ mod tests {
     fn edit_own_copy_but_not_fineli() {
         let mut h = h();
         h.chars("/sokeri").key(KeyCode::Enter);
-        h.chars("lle");
+        h.chars("$0lle");
         assert!(h.app.message.as_ref().unwrap().error, "Fineli is read-only");
         h.chars("c").enter("Sokeri, oma");
         let copy = selected(&h).clone();

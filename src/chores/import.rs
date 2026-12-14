@@ -59,7 +59,7 @@ impl JsonChore {
         let Some(priority) = parse_priority(&self.priority.to_string()) else {
             bail!("{:?}: invalid priority {}", self.name, self.priority);
         };
-        Ok(Chore { id: 0, name: self.name.clone(), description: self.description.clone(), due, priority, repeat })
+        Ok(Chore { id: 0, name: self.name.clone(), instructions: self.description.clone(), due, priority, repeat })
     }
 }
 
@@ -135,7 +135,7 @@ mod tests {
 
         let s = db.load_chores().unwrap();
         assert_eq!(s.chores.len(), 1);
-        assert_eq!(s.chores[0].description, "Hall");
+        assert_eq!(s.chores[0].instructions, "Hall", "old descriptions become instructions");
         let mut done: Vec<_> = s.done.iter().map(|d| (d.chore.name.as_str(), d.chore.due)).collect();
         done.sort();
         assert_eq!(done, [("Oven", None), ("Vacuum", parse_date("2026-12-10"))]);

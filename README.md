@@ -40,7 +40,7 @@ explicitly: `chores --import FILE.json`.
 
 Tables:
 
-- `chores`: one row per chore. `status` is `active` (on the list), `done` (a completed one-off)
+- `chores`: one row per chore, with free-form `instructions`. `status` is `active` (on the list), `done` (a completed one-off)
   or `deleted` (removed but kept because it has completion history).
 - `chore_completions`: one row per completion, with `due_before`, the due date at that time.
 - `recipes`, `recipe_ingredients`: ingredients refer to `foods` and store the amount as typed
@@ -67,7 +67,9 @@ and your own foods are never touched.
 
 ## Tabs
 
-`1` Chores, `2` Completed chores, `3` Recipes, `4` Ingredients (or `Tab` / `Shift-Tab`). `?` shows the keys
+`1` Chores, `2` Completed chores, `3` Recipes, `4` Ingredients (or `Tab` / `Shift-Tab`).
+In every table, `h j k l` or the arrows move, `g`/`G` go to the first/last row and `0`/`$` to the
+first/last column. `?` shows the keys
 for the current tab; `q` / `Ctrl-C` quits.
 
 In every prompt, a pre-filled value (a default or the current value) is shown highlighted:
@@ -78,7 +80,7 @@ typing replaces it, the arrow keys keep it for editing. `Ctrl-U` clears, `Esc` c
 | Field       | Required | Format                      | Default when adding |
 |-------------|----------|-----------------------------|---------------------|
 | Name        | yes      | text                        | –                   |
-| Description | no       | text                        | empty               |
+| Instructions | no      | free text, edited in `$EDITOR` (`o`) | empty     |
 | Due         | no       | `YYYY-MM-DD`, empty = none  | today               |
 | Priority    | yes      | 1–99, 99 = highest          | 50                  |
 | Repeat      | no       | `<n>d/w/m/y`, e.g. `2w`     | none                |
@@ -89,9 +91,10 @@ Uncompleting restores the chore (or its previous due date, if it repeats).
 
 | Key              | Action                                                    |
 |------------------|-----------------------------------------------------------|
-| `h j k l`/arrows | move between cells; `g`/`G` first/last row                 |
-| `a`              | add a chore: prompts for each field, Enter accepts default, Esc cancels |
+| `h j k l`/arrows | move between cells; `g`/`G` first/last row; `0`/`$` first/last column |
+| `a`              | add a chore: prompts for name, due, priority, repeat; Enter accepts default, Esc cancels |
 | `e`              | edit the field under the cursor                           |
+| `o`              | open the chore's instructions in your editor (also `e` on the Instructions column; works on completed records too) |
 | `c` / `Space`    | complete                                                  |
 | `u`              | uncomplete (completed tab)                                |
 | `d`              | delete (asks y/n)                                         |
@@ -123,8 +126,8 @@ The prompt lists the units Fineli has measures for, for the chosen food. Decimal
 Nutrition columns: weight (g), energy (kcal), protein, carbohydrates (available), fat, fibre and
 salt, in grams. `p` switches between whole-recipe and per-serving values.
 
-Each recipe can have free-form cooking instructions; the Instructions column shows `[file]` when
-it has some. `o` opens them as a temporary Markdown file in `$VISUAL` / `$EDITOR` (default `vi`;
+Each recipe (like each chore) can have free-form instructions; the Instructions column shows
+`[file]` when it has some. `o` opens them as a temporary Markdown file in `$VISUAL` / `$EDITOR` (default `vi`;
 arguments work, e.g. `EDITOR="code --wait"`). Save and quit the editor to return to the app; the
 text is stored in the database (`recipes.instructions`). Saving an empty file removes them.
 

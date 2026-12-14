@@ -230,6 +230,8 @@ impl RecipesScreen {
             KeyCode::Char('l') | KeyCode::Right => {
                 self.table.select_column(Some((self.col() + 1).min(COLUMNS.len() - 1)))
             }
+            KeyCode::Char('0') => self.table.select_column(Some(0)),
+            KeyCode::Char('$') => self.table.select_column(Some(COLUMNS.len() - 1)),
             KeyCode::Char('g') | KeyCode::Home => self.table.select(Some(0)),
             KeyCode::Char('G') | KeyCode::End => self.table.select(Some(n.saturating_sub(1))),
             KeyCode::Char(' ') | KeyCode::Enter => self.toggle(),
@@ -610,11 +612,7 @@ mod tests {
 
         // e on the Instructions column does the same.
         h.app.edit_request = None;
-        h.chars("g");
-        for _ in 0..INSTRUCTIONS_COL {
-            h.chars("l");
-        }
-        h.chars("e");
+        h.chars("g$e"); // Instructions is the last column
         assert_eq!(h.app.edit_request.as_ref().unwrap().text, "Paista pannulla.");
     }
 
