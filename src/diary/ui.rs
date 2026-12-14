@@ -1,4 +1,4 @@
-//! Drawing of the diary screen, prototype "tree".
+//! Drawing of the diary screen.
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -6,7 +6,7 @@ use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::Line;
 use ratatui::widgets::Row;
 
-use super::model::{Meal, amount_text, day_title, totals, week_title};
+use super::model::{amount_text, day_title, totals, week_title};
 use super::screen::{COLUMNS, DiaryScreen, Mode, RowRef};
 use crate::foods::model::Nutrients;
 use crate::ui::{CellText, left, render_prompt, right, table, table_row};
@@ -19,9 +19,9 @@ pub fn status(screen: &DiaryScreen) -> String {
 }
 
 fn widths(total: u16) -> Vec<Constraint> {
-    // Meal, Amount, g, kcal, Protein, Carbs, Fat, Fibre, Salt; 9 gaps.
-    let fixed = [12, 11, 7, 7, 8, 8, 7, 7, 7];
-    let name = total.saturating_sub(fixed.iter().sum::<u16>() + 9).max(12);
+    // Amount, g, kcal, Protein, Carbs, Fat, Fibre, Salt; 8 gaps.
+    let fixed = [11, 7, 7, 8, 8, 7, 7, 7];
+    let name = total.saturating_sub(fixed.iter().sum::<u16>() + 8).max(12);
     std::iter::once(name).chain(fixed).map(Constraint::Length).collect()
 }
 
@@ -46,7 +46,7 @@ pub fn render_body(frame: &mut Frame, screen: &mut DiaryScreen, area: Rect) {
     let [area, popup] = Layout::vertical([Constraint::Min(0), Constraint::Length(popup_h)]).areas(area);
 
     let header = Row::new(COLUMNS.iter().enumerate().map(|(i, &t)| {
-        if i >= 3 { Line::from(t).right_aligned() } else { Line::from(t) }
+        if i >= 2 { Line::from(t).right_aligned() } else { Line::from(t) }
     }))
     .style(Style::new().bold().underlined());
 
@@ -68,14 +68,14 @@ pub fn render_body(frame: &mut Frame, screen: &mut DiaryScreen, area: Rect) {
                     let name = left(format!("{fold} {}", day_title(day)));
                     let name = if day == today { name.style(Color::Yellow) } else { name };
                     let count = if items.is_empty() { String::new() } else { format!("{} items", items.len()) };
-                    let mut cells = vec![name, left(""), left(count)];
+                    let mut cells = vec![name, left(count)];
                     cells.extend(values(g, n));
                     table_row(cells, marked).bold()
                 }
                 RowRef::Entry(j) => {
                     let e = &screen.entries[j];
                     let name = if e.item.is_recipe() { format!("    {} ◆", e.item.name()) } else { format!("    {}", e.item.name()) };
-                    let mut cells = vec![left(name), left(e.meal.title()), left(amount_text(&e.amount))];
+                    let mut cells = vec![left(name), left(amount_text(&e.amount))];
                     cells.extend(values(e.grams, e.nutrients));
                     table_row(cells, marked)
                 }
@@ -95,23 +95,11 @@ pub fn render_body(frame: &mut Frame, screen: &mut DiaryScreen, area: Rect) {
 pub fn render_footer(frame: &mut Frame, screen: &DiaryScreen, area: Rect) {
     match &screen.mode {
         Mode::Normal => frame.render_widget(
-            Line::from(" a add  e edit  d delete  Space fold  y/p copy/paste day  [ ] week  t this week  C copy week  ? help")
+            Line::from(" a add  e amount  J/K move  d delete  Space fold  y/p copy/paste day  [ ] week  t this week  C copy week  ? help")
                 .dim(),
             area,
         ),
-        Mode::ChooseMeal { day, moving } => {
-            let what = if moving.is_some() { "Move to" } else { "Add to" };
-            let meals: Vec<String> = Meal::ALL.iter().map(|m| format!("{} {}", m.key(), m.title().to_lowercase())).collect();
-            frame.render_widget(
-                Line::from(format!("{what} which meal of {}?  {}  (Esc cancels)", day_title(*day), meals.join(" · ")))
-                    .yellow()
-                    .bold(),
-                area,
-            );
-        }
-        Mode::Add { day, meal, picker } => {
-            picker.render_prompt(frame, area, &format!("{} {}", day_title(*day), meal.title().to_lowercase()))
-        }
+        Mode::Add { day, picker } => picker.render_prompt(frame, area, &day_title(*day)),
         Mode::Amount { picker, .. } => picker.render_prompt(frame, area, ""),
         Mode::ConfirmClearDay(day) => frame.render_widget(
             Line::from(format!("Delete everything on {}? (y/n)", day_title(*day))).yellow().bold(),

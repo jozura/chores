@@ -1,5 +1,5 @@
-//! Diary screen, prototype "tree": the week as foldable days (with totals), each day's
-//! entries as indented sub-rows — like the Recipes tab.
+//! Diary screen: the week as foldable days (with totals), each day's entries as indented
+//! sub-rows — like the Recipes tab.
 
 use std::collections::HashSet;
 
@@ -8,7 +8,7 @@ use chrono::{Days, NaiveDate};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::widgets::TableState;
 
-use super::model::{Entry, Meal, amount_text, day_title, parse_week_ref, week_days, week_start, week_title};
+use super::model::{Entry, amount_text, day_title, parse_week_ref, week_days, week_start, week_title};
 use super::picker::{Outcome, Picker};
 use crate::app::Ctx;
 use crate::db::Db;
@@ -16,14 +16,13 @@ use crate::foods::model::format_number;
 use crate::recipes::model::Recipe;
 use crate::widgets::line_edit::LineEdit;
 
-pub const COLUMNS: [&str; 10] = ["Name", "Meal", "Amount", "g", "kcal", "Protein", "Carbs", "Fat", "Fibre", "Salt"];
-const MEAL_COL: usize = 1;
-const AMOUNT_COL: usize = 2;
+pub const COLUMNS: [&str; 9] = ["Name", "Amount", "g", "kcal", "Protein", "Carbs", "Fat", "Fibre", "Salt"];
 
 pub const HELP: &[&str] = &[
     "Diary (days as foldable rows, entries below them)",
-    "  a                   add a recipe or food: pick the meal (b/l/d/s), then search",
-    "  e                   Meal column: move to another meal;  Amount column: change servings/amount",
+    "  a                   add a recipe or food to the day under the cursor",
+    "  e                   change the servings / amount of an entry",
+    "  J / K               move an entry down / up within its day",
     "  d                   delete an entry (on a day: clear the whole day)",
     "  Space / Enter       fold or unfold a day;  + / -  all",
     "  y / p               copy (yank) a day / paste it onto the day under the cursor",
@@ -43,9 +42,7 @@ pub enum RowRef {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Mode {
     Normal,
-    /// Which meal to add to (or move an entry to).
-    ChooseMeal { day: NaiveDate, moving: Option<i64> },
-    Add { day: NaiveDate, meal: Meal, picker: Picker },
+    Add { day: NaiveDate, picker: Picker },
     Amount { entry_id: i64, picker: Picker },
     ConfirmClearDay(NaiveDate),
     CopyFrom(LineEdit),
@@ -165,36 +162,16 @@ impl DiaryScreen {
     pub fn handle_key(&mut self, ctx: &mut Ctx, key: KeyEvent) {
         match std::mem::replace(&mut self.mode, Mode::Normal) {
             Mode::Normal => self.handle_normal(ctx, key),
-            Mode::ChooseMeal { day, moving } => {
-                let meal = match key.code {
-                    KeyCode::Char(c) => Meal::from_key(c),
-                    _ => None,
-                };
-                match (meal, moving) {
-                    (None, _) => ctx.info("Cancelled"),
-                    (Some(meal), None) => {
-                        let picker = Picker::new(ctx.foods, &self.recipes);
-                        self.mode = Mode::Add { day, meal, picker };
-                    }
-                    (Some(meal), Some(id)) => {
-                        if ctx.write(|db| db.move_diary_entry(id, day, meal)).is_some() {
-                            ctx.info(format!("Moved to {}", meal.title().to_lowercase()));
-                            self.reload(ctx);
-                            self.select_entry(id);
-                        }
-                    }
-                }
-            }
-            Mode::Add { day, meal, mut picker } => match picker.handle(key, ctx.db, ctx.foods, &self.recipes) {
-                Outcome::Continue => self.mode = Mode::Add { day, meal, picker },
+            Mode::Add { day, mut picker } => match picker.handle(key, ctx.db, ctx.foods, &self.recipes) {
+                Outcome::Continue => self.mode = Mode::Add { day, picker },
                 Outcome::Error(msg) => {
                     ctx.error(msg);
-                    self.mode = Mode::Add { day, meal, picker };
+                    self.mode = Mode::Add { day, picker };
                 }
                 Outcome::Cancel => ctx.clear(),
                 Outcome::Done(entry) => {
-                    if let Some(id) = ctx.write(|db| db.insert_diary_entry(day, meal, &entry)) {
-                        ctx.info(format!("Added {} to {} {}", entry.item.name(), day_title(day), meal.title().to_lowercase()));
+                    if let Some(id) = ctx.write(|db| db.insert_diary_entry(day, &entry)) {
+                        ctx.info(format!("Added {} to {}", entry.item.name(), day_title(day)));
                         self.folded.remove(&day);
                         self.reload(ctx);
                         self.select_entry(id);
@@ -217,16 +194,7 @@ impl DiaryScreen {
             },
             Mode::ConfirmClearDay(day) => {
                 if key.code == KeyCode::Char('y') {
-                    let ids: Vec<i64> = self.entries.iter().filter(|e| e.day == day).map(|e| e.id).collect();
-                    let ok = ctx.write(|db| {
-                        db.transaction(|tx| {
-                            for id in &ids {
-                                tx.execute("DELETE FROM diary_entries WHERE id = ?1", [id])?;
-                            }
-                            Ok(())
-                        })
-                    });
-                    if ok.is_some() {
+                    if ctx.write(|db| db.clear_diary_day(day)).is_some() {
                         ctx.info(format!("Cleared {}", day_title(day)));
                         self.reload(ctx);
                     }
@@ -285,8 +253,13 @@ impl DiaryScreen {
                 let today = ctx.today();
                 self.show_week(ctx, week_start(today), today);
             }
-            KeyCode::Char('a') => self.mode = Mode::ChooseMeal { day: self.current_day(), moving: None },
+            KeyCode::Char('a') => {
+                let picker = Picker::new(ctx.foods, &self.recipes);
+                self.mode = Mode::Add { day: self.current_day(), picker };
+            }
             KeyCode::Char('e') => self.start_edit(ctx),
+            KeyCode::Char('J') => self.move_entry(ctx, false),
+            KeyCode::Char('K') => self.move_entry(ctx, true),
             KeyCode::Char('d') => match self.current() {
                 Some(RowRef::Entry(j)) => {
                     let e = self.entries[j].clone();
@@ -314,22 +287,26 @@ impl DiaryScreen {
         }
     }
 
+    /// Changes the servings / amount of the entry under the cursor (from any column: it's the
+    /// only editable value; to change the dish, delete it and add another).
     fn start_edit(&mut self, ctx: &mut Ctx) {
         let Some(RowRef::Entry(j)) = self.current() else {
-            return ctx.error("Move to an entry to edit it (a adds one)");
+            return ctx.error("Move to an entry to change it (a adds one)");
         };
         let e = self.entries[j].clone();
-        match self.col() {
-            MEAL_COL => self.mode = Mode::ChooseMeal { day: e.day, moving: Some(e.id) },
-            AMOUNT_COL => {
-                let current =
-                    if e.item.is_recipe() { format_number(e.amount.quantity) } else { amount_text(&e.amount) };
-                match Picker::edit_amount(ctx.db, &self.recipes, &e.item, &current) {
-                    Ok(picker) => self.mode = Mode::Amount { entry_id: e.id, picker },
-                    Err(err) => ctx.error(format!("Database error: {err:#}")),
-                }
-            }
-            _ => ctx.error("Edit the Meal or Amount column; to change the dish, delete it and add another"),
+        let current = if e.item.is_recipe() { format_number(e.amount.quantity) } else { amount_text(&e.amount) };
+        match Picker::edit_amount(ctx.db, &self.recipes, &e.item, &current) {
+            Ok(picker) => self.mode = Mode::Amount { entry_id: e.id, picker },
+            Err(err) => ctx.error(format!("Database error: {err:#}")),
+        }
+    }
+
+    fn move_entry(&mut self, ctx: &mut Ctx, up: bool) {
+        let Some(RowRef::Entry(j)) = self.current() else { return ctx.error("Only entries can be moved") };
+        let id = self.entries[j].id;
+        if ctx.write(|db| db.move_diary_entry(id, up)) == Some(true) {
+            self.reload(ctx);
+            self.select_entry(id);
         }
     }
 
@@ -394,27 +371,29 @@ mod tests {
         &h.app.diary
     }
 
-    #[test]
-    fn add_choose_meal_then_item() {
-        let mut h = h();
-        assert_eq!(diary(&h).current_day(), parse_date("2026-12-14").unwrap());
-        h.chars("ad").chars("letut").key(KeyCode::Enter).enter("2");
-        h.chars("ab").chars("skimmed").key(KeyCode::Enter).enter("2 dl");
-        let e = &diary(&h).entries;
-        assert_eq!((e[0].meal, e[1].meal), (Meal::Breakfast, Meal::Dinner), "ordered by meal");
-        assert_eq!(diary(&h).rows().len(), 7 + 2);
-        assert_eq!(diary(&h).current(), Some(RowRef::Entry(0)), "cursor on the new entry");
-        h.chars("ax");
-        assert_eq!(diary(&h).mode, Mode::Normal, "not a meal key: cancelled");
+    fn names(h: &Harness) -> Vec<&str> {
+        diary(h).entries.iter().map(|e| e.item.name()).collect()
     }
 
     #[test]
-    fn move_meal_change_amount_delete() {
+    fn add_in_order_and_reorder() {
         let mut h = h();
-        h.chars("ab").chars("skimmed").key(KeyCode::Enter).enter("1 dl");
-        h.chars("le").chars("s"); // Meal column → snack
-        assert_eq!(diary(&h).entries[0].meal, Meal::Snack);
-        h.chars("le").enter("3 dl"); // Amount column
+        assert_eq!(diary(&h).current_day(), parse_date("2026-12-14").unwrap());
+        h.chars("a").chars("letut").key(KeyCode::Enter).enter("2");
+        h.chars("a").chars("skimmed").key(KeyCode::Enter).enter("2 dl");
+        assert_eq!(names(&h), ["Letut", "Maito, rasvaton, d-vitamiinia 1 ug"], "in the order added");
+        assert_eq!(diary(&h).rows().len(), 7 + 2);
+        assert_eq!(diary(&h).current(), Some(RowRef::Entry(1)), "cursor on the new entry");
+        h.chars("K");
+        assert_eq!(names(&h), ["Maito, rasvaton, d-vitamiinia 1 ug", "Letut"]);
+        assert_eq!(diary(&h).current(), Some(RowRef::Entry(0)), "cursor follows it");
+    }
+
+    #[test]
+    fn change_amount_from_any_column_and_delete() {
+        let mut h = h();
+        h.chars("a").chars("skimmed").key(KeyCode::Enter).enter("1 dl");
+        h.chars("$e").enter("3 dl");
         assert_eq!(diary(&h).entries[0].grams, 309.0);
         h.chars("d");
         assert!(diary(&h).entries.is_empty());
@@ -423,8 +402,8 @@ mod tests {
     #[test]
     fn fold_yank_paste_and_clear_day() {
         let mut h = h();
-        h.chars("ab").chars("skimmed").key(KeyCode::Enter).enter("1 dl");
-        h.chars("ad").chars("letut").key(KeyCode::Enter).enter("1");
+        h.chars("a").chars("skimmed").key(KeyCode::Enter).enter("1 dl");
+        h.chars("a").chars("letut").key(KeyCode::Enter).enter("1");
         h.chars(" ");
         assert_eq!(diary(&h).rows().len(), 7, "Monday folded");
         h.chars("yjp"); // copy Monday to Tuesday
@@ -439,7 +418,7 @@ mod tests {
     #[test]
     fn copy_week() {
         let mut h = h();
-        h.chars("ab").chars("skimmed").key(KeyCode::Enter).enter("1 dl");
+        h.chars("a").chars("skimmed").key(KeyCode::Enter).enter("1 dl");
         h.chars("]C").key(KeyCode::Enter);
         assert_eq!(diary(&h).entries.len(), 1);
         assert_eq!(diary(&h).entries[0].day, parse_date("2026-12-21").unwrap());

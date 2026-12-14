@@ -24,6 +24,7 @@ Each feature has its own module with the same parts: `model` (types and rules, n
 | `src/db.rs`           | SQLite connection and schema migrations                           |
 | `src/chores/`         | chores and their completion history; `import.rs` reads old JSON   |
 | `src/recipes/`        | recipes and their ingredients                                     |
+| `src/diary/`          | the food diary / week plan; `picker.rs` chooses a recipe or food  |
 | `src/foods/`          | the food catalog (Fineli + own foods): nutrition, measures, amounts, search; the ingredients screen |
 | `src/fineli/`         | import of the embedded Fineli data into the food catalog          |
 | `src/widgets/`        | `line_edit` (prompt input) and `autocomplete` (input + suggestions) |
@@ -49,6 +50,8 @@ Tables:
 - `food_values`: nutrients per 100 g in Fineli's units (energy in kJ, salt in mg), for both kinds.
 - `food_units`: household measures in grams, e.g. `DL` = 85 for sugar.
 - `nutrients`: the nutrient codes and units (from Fineli).
+- `diary_entries`: the food diary: per day, in order, a recipe (`quantity` servings, unit `serv`)
+  or a food (an amount and its `grams`).
 - `meta`: e.g. which Fineli release is imported.
 
 The schema is versioned with `PRAGMA user_version`. To change it, or to add tables for new
@@ -67,7 +70,7 @@ and your own foods are never touched.
 
 ## Tabs
 
-`1` Chores, `2` Completed chores, `3` Recipes, `4` Ingredients (or `Tab` / `Shift-Tab`).
+`1` Chores, `2` Completed chores, `3` Recipes, `4` Ingredients, `5` Diary (or `Tab` / `Shift-Tab`).
 In every table, `h j k l` or the arrows move, `g`/`G` go to the first/last row and `0`/`$` to the
 first/last column. `?` shows the keys
 for the current tab; `q` / `Ctrl-C` quits.
@@ -187,3 +190,28 @@ as kJ; salt not in mg; missing salt or fibre). `note` records where the values c
 The Claude Code skill `.claude/skills/add-food` uses these commands: give Claude a product name,
 pasted label text or a label photo, and it gathers the values (from what you gave it, or the
 manufacturer, Open Food Facts, Fineli or USDA), converts them, dry-runs and saves the food.
+
+## Diary
+
+Plan (or log) what you eat, a week at a time. Each day is a foldable row with its totals
+(weight, kcal, protein, carbs, fat, fibre, salt); its entries are indented rows below it, in the
+order you put them. An entry is a recipe in servings (◆, e.g. `2 serv`, nutrition per serving
+from the recipe) or a food with an amount (`2 dl`, `1 kpl`, `150 g`).
+
+`a` searches recipes and foods together (recipes first), then asks for servings or an amount.
+`C` fills the shown week from another one: `-1` is last week, or give a date in it or its week
+number; if the week already has entries, choose `r` to replace them or `a` to add to them.
+
+| Key              | Action                                                          |
+|------------------|-----------------------------------------------------------------|
+| `a`              | add a recipe or food to the day under the cursor                |
+| `e`              | change the servings / amount of an entry                        |
+| `J` / `K`        | move an entry down / up within its day                          |
+| `d`              | delete an entry; on a day row, clear the day (asks y/n)         |
+| `Space`/`Enter`  | fold/unfold a day; `+`/`-` all                                  |
+| `y` / `p`        | copy a day / paste it onto the day under the cursor (added after its entries) |
+| `[` / `]`, `t`   | previous / next week; this week                                 |
+| `C`              | copy another week into this one                                 |
+
+Deleting a recipe removes it from the diary too; own foods that are in the diary can't be deleted.
+

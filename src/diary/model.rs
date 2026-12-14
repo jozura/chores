@@ -1,57 +1,8 @@
-//! Food diary: what is (planned to be) eaten on which day and meal.
+//! Food diary: what is (planned to be) eaten on which day.
 
 use chrono::{Datelike, Days, NaiveDate, Weekday};
 
 use crate::foods::model::{Amount, Nutrients, format_number};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Meal {
-    Breakfast,
-    Lunch,
-    Dinner,
-    Snack,
-}
-
-impl Meal {
-    pub const ALL: [Meal; 4] = [Meal::Breakfast, Meal::Lunch, Meal::Dinner, Meal::Snack];
-
-    /// As stored in the database.
-    pub fn code(self) -> &'static str {
-        match self {
-            Meal::Breakfast => "breakfast",
-            Meal::Lunch => "lunch",
-            Meal::Dinner => "dinner",
-            Meal::Snack => "snack",
-        }
-    }
-
-    pub fn from_code(s: &str) -> Option<Meal> {
-        Meal::ALL.into_iter().find(|m| m.code() == s)
-    }
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Meal::Breakfast => "Breakfast",
-            Meal::Lunch => "Lunch",
-            Meal::Dinner => "Dinner",
-            Meal::Snack => "Snack",
-        }
-    }
-
-    /// Key that picks the meal in prompts.
-    pub fn key(self) -> char {
-        match self {
-            Meal::Breakfast => 'b',
-            Meal::Lunch => 'l',
-            Meal::Dinner => 'd',
-            Meal::Snack => 's',
-        }
-    }
-
-    pub fn from_key(c: char) -> Option<Meal> {
-        Meal::ALL.into_iter().find(|m| m.key() == c.to_ascii_lowercase())
-    }
-}
 
 /// What an entry is: a recipe (eaten in servings) or a single food.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,7 +30,6 @@ pub const SERVINGS: &str = "serv";
 pub struct Entry {
     pub id: i64,
     pub day: NaiveDate,
-    pub meal: Meal,
     pub item: Item,
     /// Servings (`serv`) of a recipe, or the amount of a food.
     pub amount: Amount,
@@ -200,9 +150,7 @@ mod tests {
     }
 
     #[test]
-    fn meals_and_servings() {
-        assert_eq!(Meal::from_code("dinner"), Some(Meal::Dinner));
-        assert_eq!(Meal::from_key('S'), Some(Meal::Snack));
+    fn servings_parse_and_format() {
         assert_eq!(parse_servings("0,5"), Ok(0.5));
         assert!(parse_servings("0").is_err());
         assert_eq!(amount_text(&servings(1.5)), "1.5 serv");

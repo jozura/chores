@@ -179,6 +179,20 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX diary_entries_recipe ON diary_entries(recipe_id);
     CREATE INDEX diary_entries_food ON diary_entries(food_id);
     ",
+    // 8: the diary is a plain ordered list per day, without meals. Positions were per meal;
+    // renumber each day in the old order (breakfast, lunch, dinner, snack) before dropping it.
+    "
+    CREATE TEMP TABLE diary_order AS
+        SELECT id, row_number() OVER (
+            PARTITION BY day
+            ORDER BY CASE meal WHEN 'breakfast' THEN 1 WHEN 'lunch' THEN 2 WHEN 'dinner' THEN 3 ELSE 4 END,
+                     position, id
+        ) AS position
+        FROM diary_entries;
+    UPDATE diary_entries SET position = (SELECT o.position FROM diary_order o WHERE o.id = diary_entries.id);
+    DROP TABLE diary_order;
+    ALTER TABLE diary_entries DROP COLUMN meal;
+    ",
 ];
 
 pub struct Db {
@@ -328,6 +342,29 @@ mod tests {
         let fk_errors: i64 =
             db.conn.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get(0)).unwrap();
         assert_eq!(fk_errors, 0);
+    }
+
+    /// Diary entries planned per meal (migration 7) keep their order as one list per day.
+    #[test]
+    fn migration_8_orders_days_by_the_old_meals() {
+        let conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..7] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO foods (source, name) VALUES ('custom', 'x');
+             INSERT INTO diary_entries (id, day, meal, position, food_id, quantity, unit, grams) VALUES
+                 (1, '2026-12-14', 'dinner', 1, 1, 1, 'g', 1),
+                 (2, '2026-12-14', 'breakfast', 2, 1, 1, 'g', 1),
+                 (3, '2026-12-14', 'breakfast', 1, 1, 1, 'g', 1),
+                 (4, '2026-12-15', 'snack', 1, 1, 1, 'g', 1);",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 7).unwrap();
+        let (db, _) = Db::init(conn, PathBuf::from(":memory:")).unwrap();
+        let mut stmt = db.conn.prepare("SELECT id, position FROM diary_entries ORDER BY day, position").unwrap();
+        let order: Vec<(i64, i64)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect();
+        assert_eq!(order, [(3, 1), (2, 2), (1, 3), (4, 1)]);
     }
 
     #[test]
