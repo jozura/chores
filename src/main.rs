@@ -1,11 +1,12 @@
-//! chores — a terminal app for household chores.
+//! chores — a terminal app for household chores and recipes.
 
 mod app;
+mod chores;
 mod db;
-mod import;
-mod line_edit;
-mod model;
+mod fineli;
+mod recipes;
 mod ui;
+mod widgets;
 
 use std::io::IsTerminal;
 use std::path::PathBuf;
@@ -15,10 +16,11 @@ use clap::Parser;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
 
-use crate::app::App;
+use crate::app::{App, Message};
+use crate::chores::import;
 use crate::db::Db;
 
-/// A terminal app for household chores.
+/// A terminal app for household chores and recipes.
 #[derive(Parser)]
 #[command(version)]
 struct Args {
@@ -42,11 +44,20 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
+    let mut notices = Vec::new();
+
     // First run after the switch from JSON: bring the old data along (the JSON file is left untouched).
-    let mut notice = None;
     if let Some(json) = import::legacy_json_path().filter(|p| created && p.exists()) {
         let n = import::import_json(&mut db, &json).with_context(|| format!("could not import {}", json.display()))?;
-        notice = Some(format!("Imported {n} from {}", json.display()));
+        notices.push(format!("Imported {n} from {}", json.display()));
+    }
+
+    // Food data for recipes, embedded in the binary; imported once per Fineli release.
+    let files = fineli::embedded()?;
+    if fineli::needs_import(&db, &files)? {
+        eprintln!("Importing Fineli food data (release {})…", fineli::release(&files)?);
+        let n = fineli::import(&mut db, &files).context("could not import Fineli data")?;
+        notices.push(format!("Imported {} foods from Fineli", n.foods));
     }
 
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
@@ -54,8 +65,8 @@ fn main() -> Result<()> {
     }
 
     let mut app = App::new(db)?;
-    if let Some(text) = notice {
-        app.message = Some(app::Message { text, error: false });
+    if !notices.is_empty() {
+        app.message = Some(Message { text: notices.join("; "), error: false });
     }
     // `ratatui::run` sets up the terminal and restores it afterwards, even on panic.
     ratatui::run(|terminal| run(terminal, &mut app))

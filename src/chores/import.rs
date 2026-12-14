@@ -8,8 +8,9 @@ use anyhow::{Context, Result, bail};
 use chrono::NaiveDateTime;
 use serde::Deserialize;
 
-use crate::db::{self, Db};
-use crate::model::{Chore, DEFAULT_PRIORITY, STAMP_FORMAT, parse_date, parse_priority};
+use super::db::{insert_chore, insert_completion};
+use super::model::{Chore, DEFAULT_PRIORITY, STAMP_FORMAT, parse_date, parse_priority};
+use crate::db::Db;
 
 pub fn legacy_json_path() -> Option<PathBuf> {
     std::env::home_dir().map(|home| home.join(".chores.json"))
@@ -85,7 +86,7 @@ pub fn import_json(db: &mut Db, path: &Path) -> Result<Imported> {
         // Old id -> new id.
         let mut ids: HashMap<u64, i64> = HashMap::new();
         for c in &file.chores {
-            ids.insert(c.id, db::insert_chore(tx, &c.to_chore()?, "active")?);
+            ids.insert(c.id, insert_chore(tx, &c.to_chore()?, "active")?);
         }
         for d in &file.completed {
             let chore = d.chore.to_chore()?;
@@ -93,14 +94,14 @@ pub fn import_json(db: &mut Db, path: &Path) -> Result<Imported> {
             let chore_id = match ids.get(&d.chore.id) {
                 Some(&id) => id,
                 None => {
-                    let id = db::insert_chore(tx, &chore, "done")?;
+                    let id = insert_chore(tx, &chore, "done")?;
                     ids.insert(d.chore.id, id);
                     id
                 }
             };
             let at = NaiveDateTime::parse_from_str(&d.completed_at, STAMP_FORMAT)
                 .with_context(|| format!("invalid completion time {:?}", d.completed_at))?;
-            db::insert_completion(tx, chore_id, at, chore.due)?;
+            insert_completion(tx, chore_id, at, chore.due)?;
         }
         Ok(Imported { chores: file.chores.len(), completions: file.completed.len() })
     })
@@ -132,7 +133,7 @@ mod tests {
         let mut db = Db::open_in_memory();
         assert_eq!(import_json(&mut db, &path).unwrap(), Imported { chores: 1, completions: 2 });
 
-        let s = db.load().unwrap();
+        let s = db.load_chores().unwrap();
         assert_eq!(s.chores.len(), 1);
         assert_eq!(s.chores[0].description, "Hall");
         let mut done: Vec<_> = s.done.iter().map(|d| (d.chore.name.as_str(), d.chore.due)).collect();
@@ -151,6 +152,6 @@ mod tests {
         .unwrap();
         let mut db = Db::open_in_memory();
         assert!(import_json(&mut db, &path).is_err());
-        assert!(db.load().unwrap().chores.is_empty());
+        assert!(db.load_chores().unwrap().chores.is_empty());
     }
 }
