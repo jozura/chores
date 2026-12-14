@@ -2,8 +2,10 @@
 
 mod app;
 mod chores;
+mod cli;
 mod db;
 mod fineli;
+mod foods;
 mod recipes;
 mod ui;
 mod widgets;
@@ -12,7 +14,7 @@ use std::io::IsTerminal;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
 
@@ -20,17 +22,27 @@ use crate::app::{App, Message};
 use crate::chores::import;
 use crate::db::Db;
 
-/// A terminal app for household chores and recipes.
+/// A terminal app for household chores and recipes. Without a command, opens the app.
 #[derive(Parser)]
 #[command(version)]
 struct Args {
     /// SQLite database [default: ~/.chores.db]
-    #[arg(short, long, env = "CHORES_DB")]
+    #[arg(short, long, env = "CHORES_DB", global = true)]
     db: Option<PathBuf>,
 
     /// Import chores and history from a JSON file of the earlier version, then exit
     #[arg(long, value_name = "JSON_FILE")]
     import: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Food catalog commands for scripts and AI assistants (JSON output)
+    #[command(subcommand)]
+    Food(cli::FoodCommand),
 }
 
 fn main() -> Result<()> {
@@ -58,6 +70,10 @@ fn main() -> Result<()> {
         eprintln!("Importing Fineli food data (release {})…", fineli::release(&files)?);
         let n = fineli::import(&mut db, &files).context("could not import Fineli data")?;
         notices.push(format!("Imported {} foods from Fineli", n.foods));
+    }
+
+    if let Some(Command::Food(cmd)) = args.command {
+        return cli::run(&mut db, cmd);
     }
 
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {

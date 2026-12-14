@@ -1,45 +1,76 @@
-//! In-memory search over Fineli food names, for autocomplete.
+//! The food catalog in memory: every food with its nutrition and measures, and name search
+//! (for autocomplete and the ingredients list).
+
+use std::collections::HashMap;
 
 use anyhow::Result;
 
-use super::display_name;
+use super::model::Nutrients;
 use crate::db::Db;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Food {
     pub id: i64,
-    /// Finnish name in sentence case.
+    /// Display name: Fineli names in sentence case, own foods as typed.
     pub name: String,
-    /// English name in sentence case.
     pub name_en: String,
     /// A prepared dish rather than a basic ingredient.
     pub is_dish: bool,
+    /// The user's own food (editable) rather than Fineli data.
+    pub custom: bool,
+    pub per_100g: Nutrients,
+    /// Grams per household measure, e.g. `[("DL", 85.0)]`.
+    pub units: Vec<(String, f64)>,
+    /// Number of recipes using the food.
+    pub used: usize,
+    /// Fineli marks discontinued products "(arc)"; they sort last.
+    pub archived: bool,
     fi_lc: String,
     en_lc: String,
 }
 
+impl Food {
+    pub fn new(id: i64, name: String, name_en: String) -> Self {
+        Food {
+            archived: name.to_lowercase().starts_with("(arc)"),
+            fi_lc: name.to_lowercase(),
+            en_lc: name_en.to_lowercase(),
+            id,
+            name,
+            name_en,
+            is_dish: false,
+            custom: false,
+            per_100g: Nutrients::default(),
+            units: Vec::new(),
+            used: 0,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct FoodIndex {
+    /// Sorted by name.
     foods: Vec<Food>,
+    by_id: HashMap<i64, usize>,
 }
 
 impl FoodIndex {
     pub fn load(db: &Db) -> Result<Self> {
-        let mut stmt = db.conn.prepare("SELECT id, name_fi, name_en, type FROM fineli_foods ORDER BY id")?;
-        let foods = stmt
-            .query_map([], |r| {
-                let (fi, en): (String, String) = (r.get(1)?, r.get(2)?);
-                Ok(Food {
-                    id: r.get(0)?,
-                    name: display_name(&fi),
-                    name_en: display_name(&en),
-                    is_dish: r.get::<_, String>(3)? == "DISH",
-                    fi_lc: fi.to_lowercase(),
-                    en_lc: en.to_lowercase(),
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(FoodIndex { foods })
+        Ok(FoodIndex::from_foods(db.load_foods()?))
+    }
+
+    pub fn from_foods(mut foods: Vec<Food>) -> Self {
+        foods.sort_by_cached_key(|f| (f.archived, f.fi_lc.clone(), f.id));
+        let by_id = foods.iter().enumerate().map(|(i, f)| (f.id, i)).collect();
+        FoodIndex { foods, by_id }
+    }
+
+    pub fn all(&self) -> &[Food] {
+        &self.foods
+    }
+
+    pub fn get(&self, id: i64) -> Option<&Food> {
+        self.by_id.get(&id).map(|&i| &self.foods[i])
     }
 
     pub fn is_empty(&self) -> bool {
@@ -51,8 +82,9 @@ impl FoodIndex {
         self.foods.len()
     }
 
-    /// Foods whose Finnish or English name contains every word of `query`, best first.
-    /// See `score` for the order; then basic ingredients before dishes, shorter names first.
+    /// Foods whose Finnish or English name contains every word of `query`, best first:
+    /// own foods (there are few, and they were added to be used), then by `score`;
+    /// then current before discontinued products, basic ingredients before dishes, shorter names first.
     pub fn search(&self, query: &str, limit: usize) -> Vec<&Food> {
         let q = query.trim().to_lowercase();
         let terms: Vec<&str> = q.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()).collect();
@@ -74,7 +106,13 @@ impl FoodIndex {
             })
             .collect();
         hits.sort_by(|(sa, a), (sb, b)| {
-            sa.cmp(sb).then(a.is_dish.cmp(&b.is_dish)).then(a.name.len().cmp(&b.name.len())).then(a.name.cmp(&b.name))
+            b.custom
+                .cmp(&a.custom)
+                .then(sa.cmp(sb))
+                .then(a.archived.cmp(&b.archived))
+                .then(a.is_dish.cmp(&b.is_dish))
+                .then(a.name.len().cmp(&b.name.len()))
+                .then(a.name.cmp(&b.name))
         });
         hits.into_iter().take(limit).map(|(_, f)| f).collect()
     }
@@ -133,24 +171,19 @@ mod tests {
 
     #[test]
     fn whole_words_rank_first() {
-        let foods = |names: &[&str]| FoodIndex {
-            foods: names
-                .iter()
-                .enumerate()
-                .map(|(i, n)| Food {
-                    id: i as i64,
-                    name: n.to_string(),
-                    name_en: String::new(),
-                    is_dish: false,
-                    fi_lc: n.to_lowercase(),
-                    en_lc: String::new(),
-                })
-                .collect(),
+        let foods = |names: &[&str]| {
+            FoodIndex::from_foods(
+                names.iter().enumerate().map(|(i, n)| Food::new(i as i64, n.to_string(), String::new())).collect(),
+            )
         };
         let idx = foods(&["Maitohorsma, verso", "Maitojauhe, rasvaton", "Maito, rasvaton, d-vitamiinia 1 ug"]);
         assert_eq!(names(&idx, "maito")[0], "Maito, rasvaton, d-vitamiinia 1 ug");
         assert_eq!(names(&idx, "rasvaton maito")[0], "Maito, rasvaton, d-vitamiinia 1 ug");
         assert_eq!(names(&idx, "maitoj"), ["Maitojauhe, rasvaton"]);
+
+        let idx = foods(&["(arc) Margariini 40%, lätta", "Margariini 60%"]);
+        assert_eq!(names(&idx, "margariini")[0], "Margariini 60%", "archived products last");
+        assert_eq!(idx.all()[0].name, "Margariini 60%");
     }
 
     #[test]

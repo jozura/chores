@@ -8,13 +8,13 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::{App, Tab};
+use crate::app::{App, Screen, Tab};
 use crate::widgets::line_edit::LineEdit;
-use crate::{chores, recipes};
+use crate::{chores, foods, recipes};
 
 const HELP: &[&str] = &[
     "Everywhere",
-    "  1 2 3 / Tab         switch tabs: chores, completed chores, recipes",
+    "  1 2 3 4 / Tab       switch tabs: chores, completed chores, recipes, ingredients",
     "  h j k l / arrows    move between cells;  g / G  first / last row",
     "  ?                   this help;  q / Ctrl-C  quit",
 ];
@@ -28,13 +28,22 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     if app.help {
         render_help(frame, app, body);
         frame.render_widget(Line::from("Press any key to close help").dim(), footer);
-    } else if app.show_recipes {
-        recipes::ui::render_body(frame, &mut app.recipes, body);
-        recipes::ui::render_footer(frame, &app.recipes, footer);
     } else {
-        let today = app.now().date();
-        chores::ui::render_body(frame, &mut app.chores, today, body);
-        chores::ui::render_footer(frame, &app.chores, footer);
+        match app.screen {
+            Screen::Chores => {
+                let today = app.now().date();
+                chores::ui::render_body(frame, &mut app.chores, today, body);
+                chores::ui::render_footer(frame, &app.chores, footer);
+            }
+            Screen::Recipes => {
+                recipes::ui::render_body(frame, &mut app.recipes, body);
+                recipes::ui::render_footer(frame, &app.recipes, footer);
+            }
+            Screen::Foods => {
+                foods::ui::render_body(frame, &mut app.foods_screen, &app.foods, body);
+                foods::ui::render_footer(frame, &app.foods_screen, &app.foods, footer);
+            }
+        }
     }
 
     if let Some(m) = &app.message {
@@ -51,21 +60,30 @@ fn render_tabs(frame: &mut Frame, app: &App, area: Rect) {
             Tab::Chores => app.chores.store.chores.len(),
             Tab::Completed => app.chores.store.done.len(),
             Tab::Recipes => app.recipes.recipes.len(),
+            Tab::Ingredients => app.foods.all().iter().filter(|f| f.custom).count(),
         };
-        let label = format!(" {} {} ({count}) ", i + 1, tab.title());
+        let label = match tab {
+            Tab::Ingredients => format!(" {} {} ({count} own) ", i + 1, tab.title()),
+            _ => format!(" {} {} ({count}) ", i + 1, tab.title()),
+        };
         spans.push(if tab == current { Span::from(label).reversed().bold() } else { Span::from(label).dim() });
         spans.push(" ".into());
     }
-    let status = match current {
-        Tab::Recipes => recipes::ui::status(&app.recipes),
-        Tab::Chores | Tab::Completed => chores::ui::status(&app.chores),
+    let status = match app.screen {
+        Screen::Recipes => recipes::ui::status(&app.recipes),
+        Screen::Foods => foods::ui::status(&app.foods_screen),
+        Screen::Chores => chores::ui::status(&app.chores),
     };
     spans.push(format!("  {status}").dim());
     frame.render_widget(Line::from(spans), area);
 }
 
 fn render_help(frame: &mut Frame, app: &App, area: Rect) {
-    let screen_help = if app.show_recipes { recipes::screen::HELP } else { chores::screen::HELP };
+    let screen_help = match app.screen {
+        Screen::Chores => chores::screen::HELP,
+        Screen::Recipes => recipes::screen::HELP,
+        Screen::Foods => foods::screen::HELP,
+    };
     let mut lines: Vec<Line> = HELP
         .iter()
         .chain(screen_help)
@@ -124,7 +142,7 @@ mod tests {
         let text = s.join("\n");
         assert!(s[2].contains("▾ Letut (1)") && s[2].contains("4 serv"), "{text}");
         assert!(s[3].contains("    Maito, rasvaton") && s[3].contains("5 dl") && s[3].contains("515"), "{text}");
-        assert!(text.contains("Fineli foods 1/2"), "popup with match count:\n{text}");
+        assert!(text.contains("Foods 1/2"), "popup with match count:\n{text}");
         assert!(text.contains("Milk, skimmed"), "English name shown as detail:\n{text}");
         assert!(s[13].starts_with("Ingredient for \"Letut\": mai"), "{}", s[13]);
     }

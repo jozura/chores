@@ -1,10 +1,8 @@
 //! Fineli, the Finnish food composition database (https://fineli.fi).
 //!
 //! The open data package (`data/fineli.zip`, CC BY 4.0, © THL) is compiled into the
-//! binary and imported into the `fineli_*` tables on first run, or whenever the
+//! binary and imported into the `foods` tables (source `fineli`) on first run, or whenever the
 //! embedded release differs from the imported one.
-
-pub mod search;
 
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
@@ -74,20 +72,27 @@ pub fn import(db: &mut Db, files: &Files) -> Result<Imported> {
     db.transaction(|tx| {
         let en_names: HashMap<&str, &str> = rows(&files["foodname_EN.csv"], 3)?.map(|r| (r[0], r[1])).collect();
         let mut stmt = tx.prepare(
-            "INSERT INTO fineli_foods (id, name_fi, name_en, type) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(id) DO UPDATE SET name_fi = excluded.name_fi, name_en = excluded.name_en, type = excluded.type",
+            "INSERT INTO foods (source, fineli_id, name, name_en, type) VALUES ('fineli', ?1, ?2, ?3, ?4)
+             ON CONFLICT(fineli_id) DO UPDATE SET name = excluded.name, name_en = excluded.name_en, type = excluded.type
+             RETURNING id",
         )?;
-        let mut foods = 0;
+        // Fineli FOODID -> foods.id
+        let mut ids: HashMap<i64, i64> = HashMap::new();
         for r in rows(&files["food.csv"], 9)? {
-            let id: i64 = r[0].parse().with_context(|| format!("food.csv: bad FOODID {:?}", r[0]))?;
-            stmt.execute(params![id, r[1], en_names.get(r[0]).copied().unwrap_or(""), r[2]])?;
-            foods += 1;
+            let fineli_id: i64 = r[0].parse().with_context(|| format!("food.csv: bad FOODID {:?}", r[0]))?;
+            let name_en = en_names.get(r[0]).copied().unwrap_or("");
+            let id = stmt.query_row(params![fineli_id, r[1], name_en, r[2]], |row| row.get(0))?;
+            ids.insert(fineli_id, id);
         }
+        let food = |s: &str| -> Result<i64> {
+            let fineli_id: i64 = s.parse().with_context(|| format!("bad FOODID {s:?}"))?;
+            ids.get(&fineli_id).copied().ok_or_else(|| anyhow!("unknown FOODID {fineli_id}"))
+        };
 
         let fi: HashMap<&str, &str> = rows(&files["eufdname_FI.csv"], 3)?.map(|r| (r[0], r[1])).collect();
         let en: HashMap<&str, &str> = rows(&files["eufdname_EN.csv"], 3)?.map(|r| (r[0], r[1])).collect();
         let mut stmt = tx.prepare(
-            "INSERT INTO fineli_nutrients (code, unit, name_fi, name_en) VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO nutrients (code, unit, name_fi, name_en) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(code) DO UPDATE SET unit = excluded.unit, name_fi = excluded.name_fi, name_en = excluded.name_en",
         )?;
         for r in rows(&files["component.csv"], 4)? {
@@ -95,25 +100,26 @@ pub fn import(db: &mut Db, files: &Files) -> Result<Imported> {
             stmt.execute(params![r[0], r[1], name_fi, name_en])?;
         }
 
-        tx.execute("DELETE FROM fineli_values", [])?;
-        let mut stmt = tx.prepare("INSERT INTO fineli_values (food_id, nutrient, value) VALUES (?1, ?2, ?3)")?;
+        // Replace the values and measures of Fineli foods; the user's own foods are untouched.
+        tx.execute("DELETE FROM food_values WHERE food_id IN (SELECT id FROM foods WHERE source = 'fineli')", [])?;
+        let mut stmt = tx.prepare("INSERT INTO food_values (food_id, nutrient, value) VALUES (?1, ?2, ?3)")?;
         let mut values = 0;
         for r in rows(&files["component_value.csv"], 6)? {
             // A few values are missing (empty); leave them out.
             let Some(value) = number(r[2]) else { continue };
-            stmt.execute(params![r[0].parse::<i64>()?, r[1], value])?;
+            stmt.execute(params![food(r[0])?, r[1], value])?;
             values += 1;
         }
 
-        tx.execute("DELETE FROM fineli_units", [])?;
-        let mut stmt = tx.prepare("INSERT INTO fineli_units (food_id, unit, grams) VALUES (?1, ?2, ?3)")?;
+        tx.execute("DELETE FROM food_units WHERE food_id IN (SELECT id FROM foods WHERE source = 'fineli')", [])?;
+        let mut stmt = tx.prepare("INSERT INTO food_units (food_id, unit, grams) VALUES (?1, ?2, ?3)")?;
         for r in rows(&files["foodaddunit.csv"], 3)? {
             let Some(grams) = number(r[2]).filter(|g| *g > 0.0) else { continue };
-            stmt.execute(params![r[0].parse::<i64>()?, r[1], grams])?;
+            stmt.execute(params![food(r[0])?, r[1], grams])?;
         }
 
         set_meta(tx, RELEASE_KEY, &release)?;
-        Ok(Imported { foods, values })
+        Ok(Imported { foods: ids.len(), values })
     })
 }
 
@@ -199,6 +205,11 @@ pub mod tests {
         f
     }
 
+    /// The `foods.id` of a Fineli food.
+    pub fn food_id(db: &Db, fineli_id: i64) -> i64 {
+        db.conn.query_row("SELECT id FROM foods WHERE fineli_id = ?1", [fineli_id], |r| r.get(0)).unwrap()
+    }
+
     #[test]
     fn decodes_cp1252() {
         assert_eq!(decode_cp1252(b"HEDELM\xC4SOKERI \x80"), "HEDELMÄSOKERI €");
@@ -220,10 +231,11 @@ pub mod tests {
         assert!(!needs_import(&db, &files).unwrap());
         import(&mut db, &files).unwrap();
         let count = |sql: &str| -> i64 { db.conn.query_row(sql, [], |r| r.get(0)).unwrap() };
-        assert_eq!(count("SELECT count(*) FROM fineli_foods"), 4);
-        assert_eq!(count("SELECT count(*) FROM fineli_values"), 10);
-        assert_eq!(count("SELECT count(*) FROM fineli_units"), 5);
-        let en: String = db.conn.query_row("SELECT name_en FROM fineli_foods WHERE id = 606", [], |r| r.get(0)).unwrap();
+        assert_eq!(count("SELECT count(*) FROM foods WHERE source = 'fineli'"), 4);
+        assert_eq!(count("SELECT count(*) FROM food_values"), 10);
+        assert_eq!(count("SELECT count(*) FROM food_units"), 5);
+        let en: String =
+            db.conn.query_row("SELECT name_en FROM foods WHERE fineli_id = 606", [], |r| r.get(0)).unwrap();
         assert_eq!(en, "MILK, SKIMMED");
     }
 

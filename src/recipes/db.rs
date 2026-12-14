@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use anyhow::{Result, bail};
 use rusqlite::{OptionalExtension, params};
 
-use super::model::{Amount, Ingredient, NUTRIENT_CODES, Nutrients, Recipe};
+use super::model::{Ingredient, Recipe};
+use crate::foods::model::{Amount, NUTRIENT_CODES, Nutrients};
 use crate::db::Db;
 use crate::fineli::display_name;
 
@@ -21,7 +22,7 @@ impl Db {
         let codes = NUTRIENT_CODES.map(|c| format!("'{c}'")).join(", ");
         let mut per_100g: HashMap<i64, Nutrients> = HashMap::new();
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT food_id, nutrient, value FROM fineli_values
+            "SELECT food_id, nutrient, value FROM food_values
              WHERE nutrient IN ({codes}) AND food_id IN (SELECT food_id FROM recipe_ingredients)"
         ))?;
         let mut rows = stmt.query([])?;
@@ -32,8 +33,8 @@ impl Db {
 
         let index: HashMap<i64, usize> = recipes.iter().enumerate().map(|(i, r)| (r.id, i)).collect();
         let mut stmt = self.conn.prepare(
-            "SELECT i.recipe_id, i.id, i.food_id, f.name_fi, i.quantity, i.unit, i.grams
-             FROM recipe_ingredients i JOIN fineli_foods f ON f.id = i.food_id
+            "SELECT i.recipe_id, i.id, i.food_id, f.name, i.quantity, i.unit, i.grams, f.source
+             FROM recipe_ingredients i JOIN foods f ON f.id = i.food_id
              ORDER BY i.recipe_id, i.position, i.id",
         )?;
         let mut rows = stmt.query([])?;
@@ -42,7 +43,10 @@ impl Db {
             let ingredient = Ingredient {
                 id: r.get(1)?,
                 food_id,
-                food_name: display_name(&r.get::<_, String>(3)?),
+                food_name: match r.get::<_, String>(7)?.as_str() {
+                    "fineli" => display_name(&r.get::<_, String>(3)?),
+                    _ => r.get(3)?,
+                },
                 amount: Amount { quantity: r.get(4)?, unit: r.get(5)? },
                 grams: r.get(6)?,
                 per_100g: per_100g.get(&food_id).copied().unwrap_or_default(),
@@ -68,12 +72,6 @@ impl Db {
     pub fn delete_recipe(&mut self, id: i64) -> Result<()> {
         self.conn.execute("DELETE FROM recipes WHERE id = ?1", [id])?;
         Ok(())
-    }
-
-    /// Grams per household measure of a food, e.g. `[("DL", 85.0), ("RKL", 12.0)]`.
-    pub fn food_units(&self, food_id: i64) -> Result<Vec<(String, f64)>> {
-        let mut stmt = self.conn.prepare("SELECT unit, grams FROM fineli_units WHERE food_id = ?1")?;
-        Ok(stmt.query_map([food_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Adds an ingredient right after the ingredient `after`, or last. Returns its id.
@@ -161,8 +159,9 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fineli::{import, tests::sample};
-    use crate::recipes::model::{parse_amount, to_grams};
+    use crate::fineli::import;
+    use crate::fineli::tests::{food_id, sample};
+    use crate::foods::model::{parse_amount, to_grams};
 
     fn db() -> Db {
         let mut db = Db::open_in_memory();
@@ -170,7 +169,9 @@ mod tests {
         db
     }
 
-    fn add(db: &mut Db, recipe: i64, after: Option<i64>, food: i64, amount: &str) -> i64 {
+    /// Adds the Fineli food `fineli_id` to a recipe.
+    fn add(db: &mut Db, recipe: i64, after: Option<i64>, fineli_id: i64, amount: &str) -> i64 {
+        let food = food_id(db, fineli_id);
         let a = parse_amount(amount).unwrap();
         let grams = to_grams(&a, &db.food_units(food).unwrap()).unwrap();
         db.insert_ingredient(recipe, after, food, &a, grams).unwrap()

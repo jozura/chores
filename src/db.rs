@@ -86,6 +86,73 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX recipe_ingredients_recipe ON recipe_ingredients(recipe_id, position);
     ",
+    // 3: one food catalog for Fineli foods and the user's own foods
+    "
+    CREATE TABLE nutrients (
+        code    TEXT PRIMARY KEY,             -- Fineli EUFDNAME, e.g. ENERC, PROT
+        unit    TEXT NOT NULL,                -- KJ, G, MG, UG
+        name_fi TEXT NOT NULL DEFAULT '',
+        name_en TEXT NOT NULL DEFAULT ''
+    );
+    INSERT INTO nutrients (code, unit, name_fi, name_en) SELECT code, unit, name_fi, name_en FROM fineli_nutrients;
+
+    CREATE TABLE foods (
+        id        INTEGER PRIMARY KEY,
+        source    TEXT    NOT NULL CHECK (source IN ('fineli', 'custom')),
+        fineli_id INTEGER UNIQUE,             -- Fineli FOODID, set exactly for Fineli foods
+        name      TEXT    NOT NULL CHECK (name <> ''),  -- Fineli foods: Finnish name as published
+        name_en   TEXT    NOT NULL DEFAULT '',
+        type      TEXT    NOT NULL DEFAULT 'FOOD',      -- FOOD (ingredient) or DISH
+        CHECK ((source = 'fineli') = (fineli_id IS NOT NULL))
+    );
+    INSERT INTO foods (source, fineli_id, name, name_en, type)
+        SELECT 'fineli', id, name_fi, name_en, type FROM fineli_foods ORDER BY id;
+
+    CREATE TABLE food_values (                -- per 100 g of the edible part, in the nutrient's unit
+        food_id  INTEGER NOT NULL REFERENCES foods(id) ON DELETE CASCADE,
+        nutrient TEXT    NOT NULL REFERENCES nutrients(code),
+        value    REAL    NOT NULL,
+        PRIMARY KEY (food_id, nutrient)
+    ) WITHOUT ROWID;
+    INSERT INTO food_values (food_id, nutrient, value)
+        SELECT f.id, v.nutrient, v.value FROM fineli_values v JOIN foods f ON f.fineli_id = v.food_id;
+
+    CREATE TABLE food_units (                 -- household measures, e.g. DL = 85 g
+        food_id INTEGER NOT NULL REFERENCES foods(id) ON DELETE CASCADE,
+        unit    TEXT    NOT NULL,             -- Fineli FOODUNIT code, e.g. DL, KPL_M
+        grams   REAL    NOT NULL CHECK (grams > 0),
+        PRIMARY KEY (food_id, unit)
+    ) WITHOUT ROWID;
+    INSERT INTO food_units (food_id, unit, grams)
+        SELECT f.id, u.unit, u.grams FROM fineli_units u JOIN foods f ON f.fineli_id = u.food_id;
+
+    -- Point recipe ingredients at foods instead of fineli_foods (SQLite can't alter a foreign key).
+    CREATE TABLE recipe_ingredients_new (
+        id        INTEGER PRIMARY KEY,
+        recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+        position  INTEGER NOT NULL,
+        food_id   INTEGER NOT NULL REFERENCES foods(id),
+        quantity  REAL    NOT NULL CHECK (quantity > 0),
+        unit      TEXT    NOT NULL,
+        grams     REAL    NOT NULL CHECK (grams >= 0)
+    );
+    INSERT INTO recipe_ingredients_new (id, recipe_id, position, food_id, quantity, unit, grams)
+        SELECT i.id, i.recipe_id, i.position, f.id, i.quantity, i.unit, i.grams
+        FROM recipe_ingredients i JOIN foods f ON f.fineli_id = i.food_id;
+    DROP TABLE recipe_ingredients;
+    ALTER TABLE recipe_ingredients_new RENAME TO recipe_ingredients;
+    CREATE INDEX recipe_ingredients_recipe ON recipe_ingredients(recipe_id, position);
+    CREATE INDEX recipe_ingredients_food ON recipe_ingredients(food_id);
+
+    DROP TABLE fineli_values;
+    DROP TABLE fineli_units;
+    DROP TABLE fineli_foods;
+    DROP TABLE fineli_nutrients;
+    ",
+    // 4: where an own food's values came from (e.g. a package label or a web page)
+    "
+    ALTER TABLE foods ADD COLUMN note TEXT NOT NULL DEFAULT '';
+    ",
 ];
 
 pub struct Db {
@@ -145,6 +212,12 @@ impl Db {
         Ok(v)
     }
 
+    /// Runs `f` in a transaction that is always rolled back: checks writes without keeping them.
+    pub fn dry_run<T>(&mut self, f: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
+        let tx = self.conn.transaction()?;
+        f(&tx)
+    }
+
     pub fn meta(&self, key: &str) -> Result<Option<String>> {
         Ok(self.conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0)).optional()?)
     }
@@ -195,6 +268,40 @@ mod tests {
         assert_eq!(version as usize, MIGRATIONS.len());
         let n: i64 = db.conn.query_row("SELECT count(*) FROM chores", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1);
+    }
+
+    /// Recipes made before the food catalog (migration 3) keep their ingredients.
+    #[test]
+    fn migration_3_moves_fineli_foods_and_remaps_recipes() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(MIGRATIONS[0]).unwrap();
+        conn.execute_batch(MIGRATIONS[1]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO fineli_nutrients VALUES ('ENERC', 'KJ', 'energia', 'energy');
+             INSERT INTO fineli_foods VALUES (606, 'MAITO', 'MILK', 'FOOD'), (1, 'SOKERI', 'SUGAR', 'FOOD');
+             INSERT INTO fineli_values VALUES (606, 'ENERC', 140.0);
+             INSERT INTO fineli_units VALUES (606, 'DL', 103.0);
+             INSERT INTO recipes (id, name) VALUES (7, 'Letut');
+             INSERT INTO recipe_ingredients VALUES (1, 7, 1, 606, 5, 'dl', 515);",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 2).unwrap();
+        let (db, _) = Db::init(conn, PathBuf::from(":memory:")).unwrap();
+
+        let (name, fineli_id, value, grams): (String, i64, f64, f64) = db
+            .conn
+            .query_row(
+                "SELECT f.name, f.fineli_id, v.value, u.grams FROM recipe_ingredients i
+                 JOIN foods f ON f.id = i.food_id
+                 JOIN food_values v ON v.food_id = f.id JOIN food_units u ON u.food_id = f.id",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!((name.as_str(), fineli_id, value, grams), ("MAITO", 606, 140.0, 103.0));
+        let fk_errors: i64 =
+            db.conn.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get(0)).unwrap();
+        assert_eq!(fk_errors, 0);
     }
 
     #[test]

@@ -6,7 +6,7 @@ use ratatui::style::{Style, Stylize};
 use ratatui::text::Line;
 use ratatui::widgets::{Cell, HighlightSpacing, Paragraph, Row, Table};
 
-use super::model::{Nutrients, available_units};
+use crate::foods::model::{Nutrients, available_units};
 use super::screen::{COLUMNS, Mode, Prompt, RecipesScreen, RowRef, Target};
 use crate::ui::render_prompt;
 
@@ -97,7 +97,7 @@ pub fn render_body(frame: &mut Frame, screen: &mut RecipesScreen, area: Rect) {
     }
 
     if let (Mode::Food { ac, .. }, Some(popup)) = (&screen.mode, popup) {
-        ac.render_popup(frame, popup, "Fineli foods");
+        ac.render_popup(frame, popup, "Foods");
     }
 }
 

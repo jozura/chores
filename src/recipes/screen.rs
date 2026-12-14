@@ -6,10 +6,11 @@ use anyhow::Result;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::widgets::TableState;
 
-use super::model::{Ingredient, Recipe, parse_amount, parse_servings, to_grams};
+use super::model::{Ingredient, Recipe, parse_servings};
+use crate::foods::model::{parse_amount, to_grams};
 use crate::app::Ctx;
 use crate::db::Db;
-use crate::fineli::search::FoodIndex;
+use crate::foods::search::FoodIndex;
 use crate::widgets::autocomplete::{Autocomplete, Event, Suggestion};
 use crate::widgets::line_edit::LineEdit;
 
@@ -85,7 +86,12 @@ pub fn food_suggestions(foods: &FoodIndex, query: &str) -> Vec<Suggestion> {
         .map(|f| Suggestion {
             id: f.id,
             label: f.name.clone(),
-            detail: if f.is_dish { format!("{} · dish", f.name_en) } else { f.name_en.clone() },
+            detail: match (f.custom, f.is_dish, f.archived) {
+                (true, _, _) => "own".to_string(),
+                (false, _, true) => format!("{} · discontinued", f.name_en),
+                (false, true, _) => format!("{} · dish", f.name_en),
+                (false, false, _) => f.name_en.clone(),
+            },
         })
         .collect()
 }
@@ -157,6 +163,17 @@ impl RecipesScreen {
             self.select(key);
         }
         self.clamp();
+    }
+
+    /// Reloads after foods changed elsewhere (names, nutrition), keeping the selection.
+    pub fn refresh(&mut self, db: &Db) -> Result<()> {
+        let keep = self.current().map(|r| self.key_of(r));
+        self.recipes = db.load_recipes()?;
+        if let Some(key) = keep {
+            self.select(key);
+        }
+        self.clamp();
+        Ok(())
     }
 
     fn ingredient(&self, id: i64) -> Option<&Ingredient> {

@@ -7,7 +7,8 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::chores::screen::{ChoresScreen, View};
 use crate::db::Db;
-use crate::fineli::search::FoodIndex;
+use crate::foods::screen::FoodsScreen;
+use crate::foods::search::FoodIndex;
 use crate::recipes::screen::RecipesScreen;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +23,8 @@ pub struct Ctx<'a> {
     pub message: &'a mut Option<Message>,
     pub foods: &'a FoodIndex,
     pub now: NaiveDateTime,
+    /// Set by a screen that changed foods, so the app reloads the catalog afterwards.
+    pub foods_changed: bool,
 }
 
 impl Ctx<'_> {
@@ -59,16 +62,18 @@ pub enum Tab {
     Chores,
     Completed,
     Recipes,
+    Ingredients,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::Chores, Tab::Completed, Tab::Recipes];
+    pub const ALL: [Tab; 4] = [Tab::Chores, Tab::Completed, Tab::Recipes, Tab::Ingredients];
 
     pub fn title(self) -> &'static str {
         match self {
             Tab::Chores => "Chores",
             Tab::Completed => "Completed",
             Tab::Recipes => "Recipes",
+            Tab::Ingredients => "Ingredients",
         }
     }
 
@@ -77,12 +82,22 @@ impl Tab {
     }
 }
 
+/// Which screen has the keyboard. (Chores and completed chores are one screen.)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    Chores,
+    Recipes,
+    Foods,
+}
+
 pub struct App {
     pub db: Db,
+    /// The food catalog, shared by the recipes and ingredients screens.
     pub foods: FoodIndex,
     pub chores: ChoresScreen,
     pub recipes: RecipesScreen,
-    pub show_recipes: bool,
+    pub foods_screen: FoodsScreen,
+    pub screen: Screen,
     pub help: bool,
     pub message: Option<Message>,
     pub quit: bool,
@@ -95,12 +110,14 @@ impl App {
     }
 
     pub fn with_clock(db: Db, clock: fn() -> NaiveDateTime) -> Result<Self> {
+        let foods = FoodIndex::load(&db)?;
         Ok(App {
-            foods: FoodIndex::load(&db)?,
+            foods_screen: FoodsScreen::new(&foods),
+            foods,
             chores: ChoresScreen::new(&db)?,
             recipes: RecipesScreen::new(&db)?,
             db,
-            show_recipes: false,
+            screen: Screen::Chores,
             help: false,
             message: None,
             quit: false,
@@ -113,21 +130,44 @@ impl App {
     }
 
     pub fn tab(&self) -> Tab {
-        match (self.show_recipes, self.chores.view) {
-            (true, _) => Tab::Recipes,
-            (false, View::Active) => Tab::Chores,
-            (false, View::Done) => Tab::Completed,
+        match (self.screen, self.chores.view) {
+            (Screen::Recipes, _) => Tab::Recipes,
+            (Screen::Foods, _) => Tab::Ingredients,
+            (Screen::Chores, View::Active) => Tab::Chores,
+            (Screen::Chores, View::Done) => Tab::Completed,
         }
     }
 
     pub fn set_tab(&mut self, tab: Tab) {
         self.message = None;
-        self.show_recipes = tab == Tab::Recipes;
-        match tab {
-            Tab::Chores => self.chores.view = View::Active,
-            Tab::Completed => self.chores.view = View::Done,
-            Tab::Recipes => {}
+        self.screen = match tab {
+            Tab::Chores => {
+                self.chores.view = View::Active;
+                Screen::Chores
+            }
+            Tab::Completed => {
+                self.chores.view = View::Done;
+                Screen::Chores
+            }
+            Tab::Recipes => Screen::Recipes,
+            Tab::Ingredients => {
+                // Recipe edits change how often each food is used.
+                self.reload_foods();
+                Screen::Foods
+            }
+        };
+    }
+
+    /// Reloads the food catalog and everything showing foods.
+    fn reload_foods(&mut self) {
+        let result = FoodIndex::load(&self.db).and_then(|foods| {
+            self.foods = foods;
+            self.recipes.refresh(&self.db)
+        });
+        if let Err(e) = result {
+            self.message = Some(Message { text: format!("Database error: {e:#}"), error: true });
         }
+        self.foods_screen.refresh(&self.foods);
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) {
@@ -135,15 +175,28 @@ impl App {
             self.help = false;
             return;
         }
-        let idle = if self.show_recipes { self.recipes.is_idle() } else { self.chores.is_idle() };
+        let idle = match self.screen {
+            Screen::Chores => self.chores.is_idle(),
+            Screen::Recipes => self.recipes.is_idle(),
+            Screen::Foods => self.foods_screen.is_idle(),
+        };
         if idle && self.handle_global(key) {
             return;
         }
-        let mut ctx = Ctx { db: &mut self.db, message: &mut self.message, foods: &self.foods, now: (self.clock)() };
-        if self.show_recipes {
-            self.recipes.handle_key(&mut ctx, key);
-        } else {
-            self.chores.handle_key(&mut ctx, key);
+        let mut ctx = Ctx {
+            db: &mut self.db,
+            message: &mut self.message,
+            foods: &self.foods,
+            now: (self.clock)(),
+            foods_changed: false,
+        };
+        match self.screen {
+            Screen::Chores => self.chores.handle_key(&mut ctx, key),
+            Screen::Recipes => self.recipes.handle_key(&mut ctx, key),
+            Screen::Foods => self.foods_screen.handle_key(&mut ctx, key),
+        }
+        if ctx.foods_changed {
+            self.reload_foods();
         }
     }
 
@@ -233,9 +286,11 @@ mod tests {
         h.key(KeyCode::Tab);
         assert_eq!(h.app.tab(), Tab::Recipes);
         h.key(KeyCode::Tab);
+        assert_eq!(h.app.tab(), Tab::Ingredients);
+        h.key(KeyCode::Tab);
         assert_eq!(h.app.tab(), Tab::Chores);
         h.key(KeyCode::BackTab);
-        assert_eq!(h.app.tab(), Tab::Recipes);
+        assert_eq!(h.app.tab(), Tab::Ingredients);
         h.chars("2");
         assert_eq!(h.app.tab(), Tab::Completed);
         h.chars("9");

@@ -23,8 +23,9 @@ Each feature has its own module with the same parts: `model` (types and rules, n
 | `src/ui.rs`           | tab bar, message line, help, the shared prompt line               |
 | `src/db.rs`           | SQLite connection and schema migrations                           |
 | `src/chores/`         | chores and their completion history; `import.rs` reads old JSON   |
-| `src/recipes/`        | recipes, ingredients, amounts/units and nutrition                 |
-| `src/fineli/`         | import of the embedded Fineli data; food name search              |
+| `src/recipes/`        | recipes and their ingredients                                     |
+| `src/foods/`          | the food catalog (Fineli + own foods): nutrition, measures, amounts, search; the ingredients screen |
+| `src/fineli/`         | import of the embedded Fineli data into the food catalog          |
 | `src/widgets/`        | `line_edit` (prompt input) and `autocomplete` (input + suggestions) |
 | `data/fineli.zip`     | Fineli open data package, compiled into the binary                |
 
@@ -42,10 +43,12 @@ Tables:
 - `chores`: one row per chore. `status` is `active` (on the list), `done` (a completed one-off)
   or `deleted` (removed but kept because it has completion history).
 - `chore_completions`: one row per completion, with `due_before`, the due date at that time.
-- `recipes`, `recipe_ingredients`: ingredients refer to Fineli foods and store the amount as typed
+- `recipes`, `recipe_ingredients`: ingredients refer to `foods` and store the amount as typed
   (`quantity`, `unit`) plus its weight in `grams`.
-- `fineli_foods`, `fineli_nutrients`, `fineli_values` (per 100 g), `fineli_units`
-  (household measures, e.g. 1 dl of sugar = 85 g): a copy of the Fineli data.
+- `foods`: the food catalog. `source` is `fineli` (with its Fineli `fineli_id`) or `custom` (your own).
+- `food_values`: nutrients per 100 g in Fineli's units (energy in kJ, salt in mg), for both kinds.
+- `food_units`: household measures in grams, e.g. `DL` = 85 for sugar.
+- `nutrients`: the nutrient codes and units (from Fineli).
 - `meta`: e.g. which Fineli release is imported.
 
 The schema is versioned with `PRAGMA user_version`. To change it, or to add tables for new
@@ -59,11 +62,12 @@ database, © Finnish Institute for Health and Welfare (THL), licensed
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Release 20.0 is in `data/fineli.zip`
 and compiled into the binary; the app imports it into the database on first run (about half a
 second) and again whenever the embedded release changes. To update, replace the zip with a newer
-package from fineli.fi and rebuild. Foods are never deleted on update, so recipes keep working.
+package from fineli.fi and rebuild. Foods are never deleted on update, so recipes keep working,
+and your own foods are never touched.
 
 ## Tabs
 
-`1` Chores, `2` Completed chores, `3` Recipes (or `Tab` / `Shift-Tab`). `?` shows the keys
+`1` Chores, `2` Completed chores, `3` Recipes, `4` Ingredients (or `Tab` / `Shift-Tab`). `?` shows the keys
 for the current tab; `q` / `Ctrl-C` quits.
 
 In every prompt, a pre-filled value (a default or the current value) is shown highlighted:
@@ -100,9 +104,10 @@ Overdue chores show their due date in red, chores due today in yellow.
 Each recipe is one row (name, servings, total weight and nutrition); its ingredients are indented
 rows below it. Recipes start collapsed; a new or edited one is expanded.
 
-Ingredients are Fineli foods, chosen with autocomplete: type part of the Finnish or English name
-(`maito`, `rasvaton maito`, `skimmed milk`), pick with `↑`/`↓` and press `Enter`. Whole-word
-matches and basic ingredients rank above prepared dishes. Then type the amount:
+Ingredients are foods from the catalog (Fineli or your own, see below), chosen with autocomplete:
+type part of the Finnish or English name (`maito`, `rasvaton maito`, `skimmed milk`), pick with
+`↑`/`↓` and press `Enter`. Your own foods come first, then whole-word matches; basic ingredients
+rank above prepared dishes, discontinued products last. Then type the amount:
 
 | Unit                   | Meaning                                                    |
 |------------------------|------------------------------------------------------------|
@@ -127,3 +132,47 @@ salt, in grams. `p` switches between whole-recipe and per-serving values.
 | `J` / `K`        | move an ingredient down / up                                    |
 | `d`              | delete the recipe (with its ingredients) or the ingredient (asks y/n) |
 | `p`              | nutrition per serving / per recipe                              |
+
+## Ingredients
+
+All foods with their nutrition per 100 g, household measures and the number of recipes using them.
+Fineli foods are read-only; your own foods (marked `own`) can be edited and are used exactly like
+Fineli foods in recipes.
+
+To add a food Fineli doesn't have, press `a` and enter its name, energy (kcal), protein, carbs,
+fat, fibre and salt per 100 g (from the package label; `Enter` accepts 0), and optionally its
+measures as grams per unit, e.g. `dl 103, kpl 175`, so recipes can use `dl` or `kpl`.
+For a product close to a Fineli food, `c` copies that food (with all its nutrients and measures)
+as your own, editable food.
+
+| Key              | Action                                                          |
+|------------------|-----------------------------------------------------------------|
+| `/`              | search (filters as you type; `Enter` keeps it, `Esc` clears it) |
+| `f`              | show all foods / your own / those used in recipes               |
+| `a`              | add your own food                                               |
+| `c`              | copy the food under the cursor as your own                      |
+| `e`              | edit the cell under the cursor (own foods)                      |
+| `d`              | delete an own food (only when no recipe uses it)                |
+| `PgUp`/`PgDn`, `Ctrl-U`/`Ctrl-D` | move a page                                     |
+
+## Command line (for scripts and AI assistants)
+
+`chores food …` reads and writes the food catalog without the TUI. Output is JSON.
+
+```sh
+chores food nutrients                      # nutrient codes and units (per 100 g)
+chores food search "kaurajuoma" --limit 5
+chores food show 1758                      # every nutrient value of a food
+chores food add food.json --dry-run        # check, then run without --dry-run to save
+chores food add food.json --from 1758      # start from a copy of food 1758, then apply the JSON
+echo '{"note": "label"}' | chores food update 4241 -
+```
+
+Input: `{"name", "name_en", "note", "nutrients": {CODE: value per 100 g}, "measures": {"dl": 103}}`.
+New foods need `ENERC` (kJ), `PROT`, `CHOAVL` and `FAT`. Impossible values are rejected; likely
+mistakes are reported as `warnings` (energy not matching the macronutrients, e.g. kcal entered
+as kJ; salt not in mg; missing salt or fibre). `note` records where the values came from.
+
+The Claude Code skill `.claude/skills/add-food` uses these commands: give Claude a product name,
+pasted label text or a label photo, and it gathers the values (from what you gave it, or the
+manufacturer, Open Food Facts, Fineli or USDA), converts them, dry-runs and saves the food.
