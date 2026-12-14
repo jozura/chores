@@ -53,22 +53,8 @@ pub enum FoodCommand {
     },
 }
 
-#[derive(Subcommand, Debug)]
-pub enum DiaryCommand {
-    /// Shopping list: the ingredients of a week's diary (recipes scaled to the planned servings)
-    Shopping {
-        /// Which week: -1 = last week, +1 = next week, a date in it (2026-12-21) or a week number.
-        /// Default: this week
-        #[arg(long, allow_hyphen_values = true)]
-        week: Option<String>,
-        /// Print JSON instead of a list
-        #[arg(long)]
-        json: bool,
-    },
-}
-
-pub fn run_diary(db: &Db, cmd: DiaryCommand, today: chrono::NaiveDate) -> Result<()> {
-    let DiaryCommand::Shopping { week, json } = cmd;
+/// `chores shopping [WEEK] [--json]`: the shopping list of a week's diary.
+pub fn run_shopping(db: &Db, week: Option<String>, json: bool, today: chrono::NaiveDate) -> Result<()> {
     let this_week = week_start(today);
     let monday = match week {
         Some(w) => parse_week_ref(&w, this_week).map_err(anyhow::Error::msg)?,

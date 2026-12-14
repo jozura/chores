@@ -46,9 +46,16 @@ enum Command {
     /// Food catalog commands for scripts and AI assistants (JSON output)
     #[command(subcommand)]
     Food(cli::FoodCommand),
-    /// Food diary commands
-    #[command(subcommand)]
-    Diary(cli::DiaryCommand),
+    /// Shopping list: the ingredients of a week's diary (recipes scaled to the planned servings)
+    Shopping {
+        /// Which week: +1 = next week, -1 = last week, a date in it (2026-12-21) or a week number.
+        /// Default: this week
+        #[arg(allow_hyphen_values = true)]
+        week: Option<String>,
+        /// Print JSON instead of a list
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn main() -> Result<()> {
@@ -80,7 +87,9 @@ fn main() -> Result<()> {
 
     match args.command {
         Some(Command::Food(cmd)) => return cli::run(&mut db, cmd),
-        Some(Command::Diary(cmd)) => return cli::run_diary(&db, cmd, chrono::Local::now().date_naive()),
+        Some(Command::Shopping { week, json }) => {
+            return cli::run_shopping(&db, week, json, chrono::Local::now().date_naive());
+        }
         None => {}
     }
 

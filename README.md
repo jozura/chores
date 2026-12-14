@@ -180,12 +180,12 @@ chores food show 1758                      # every nutrient value of a food
 chores food add food.json --dry-run        # check, then run without --dry-run to save
 chores food add food.json --from 1758      # start from a copy of food 1758, then apply the JSON
 echo '{"note": "label"}' | chores food update 4241 -
-chores diary shopping                      # shopping list for this week's diary
-chores diary shopping --week +1            # next week (-1, a date, or a week number also work)
-chores diary shopping --json
+chores shopping                            # shopping list for this week's diary
+chores shopping +1                         # next week (-1, a date, or a week number also work)
+chores shopping --json
 ```
 
-`diary shopping` expands the recipes in a week's diary into their ingredients, scaled to the planned
+`shopping` expands the recipes in a week's diary into their ingredients, scaled to the planned
 servings (2 servings of a 4-serving recipe = half of each ingredient), adds the foods planned on their
 own, and sums each food per unit (`5 dl` + `2 dl` = `7 dl`) with its total weight and what it's for.
 
