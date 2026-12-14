@@ -16,9 +16,9 @@ pub fn status(screen: &RecipesScreen) -> String {
 }
 
 fn widths(total: u16) -> Vec<Constraint> {
-    // Amount, g, kcal, Protein, Carbs, Fat, Fibre, Salt; plus the marker and 8 gaps.
-    let fixed = [10, 6, 6, 7, 6, 5, 6, 5];
-    let name = total.saturating_sub(fixed.iter().sum::<u16>() + 1 + 8).max(10);
+    // Amount, g, kcal, Protein, Carbs, Fat, Fibre, Salt, Instructions; plus the marker and 9 gaps.
+    let fixed = [10, 6, 6, 7, 6, 5, 6, 5, 12];
+    let name = total.saturating_sub(fixed.iter().sum::<u16>() + 1 + 9).max(10);
     std::iter::once(name).chain(fixed).map(Constraint::Length).collect()
 }
 
@@ -65,7 +65,8 @@ pub fn render_body(frame: &mut Frame, screen: &mut RecipesScreen, area: Rect) {
                 let name = format!("{marker} {} ({})", r.name, r.ingredients.len());
                 let serv = format!("{} serv", r.servings);
                 let cells = [Cell::from(name), Cell::from(serv)].into_iter();
-                Row::new(cells.chain(value_cells(r.grams() / div, r.nutrients().scaled(1.0 / div)))).bold()
+                let file = Cell::from(if r.instructions.trim().is_empty() { "" } else { "[file]" });
+                Row::new(cells.chain(value_cells(r.grams() / div, r.nutrients().scaled(1.0 / div))).chain([file])).bold()
             }
             RowRef::Ingredient(ri, ii) => {
                 let r = &screen.recipes[ri];
@@ -104,7 +105,7 @@ pub fn render_body(frame: &mut Frame, screen: &mut RecipesScreen, area: Rect) {
 pub fn render_footer(frame: &mut Frame, screen: &RecipesScreen, area: Rect) {
     match &screen.mode {
         Mode::Normal => {
-            let hints = " a add recipe  i add ingredient  Space fold  e edit  d delete  J/K move  p per serving  ? help";
+            let hints = " a add recipe  i add ingredient  Space fold  e edit  o instructions  d delete  J/K move  p per serving  ? help";
             frame.render_widget(Line::from(hints).dim(), area);
         }
         Mode::ConfirmDelete => {

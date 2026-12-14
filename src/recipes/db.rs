@@ -13,9 +13,17 @@ use crate::fineli::display_name;
 impl Db {
     /// All recipes with their ingredients (in order) and nutrition, sorted by name.
     pub fn load_recipes(&self) -> Result<Vec<Recipe>> {
-        let mut stmt = self.conn.prepare("SELECT id, name, servings FROM recipes")?;
+        let mut stmt = self.conn.prepare("SELECT id, name, servings, instructions FROM recipes")?;
         let mut recipes: Vec<Recipe> = stmt
-            .query_map([], |r| Ok(Recipe { id: r.get(0)?, name: r.get(1)?, servings: r.get(2)?, ingredients: Vec::new() }))?
+            .query_map([], |r| {
+                Ok(Recipe {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    servings: r.get(2)?,
+                    instructions: r.get(3)?,
+                    ingredients: Vec::new(),
+                })
+            })?
             .collect::<rusqlite::Result<_>>()?;
         recipes.sort_by_cached_key(|r| (r.name.to_lowercase(), r.id));
 
@@ -65,6 +73,13 @@ impl Db {
 
     pub fn update_recipe(&mut self, id: i64, name: &str, servings: u32) -> Result<()> {
         self.conn.execute("UPDATE recipes SET name = ?2, servings = ?3 WHERE id = ?1", params![id, name, servings])?;
+        Ok(())
+    }
+
+    pub fn set_recipe_instructions(&mut self, id: i64, instructions: &str) -> Result<()> {
+        if self.conn.execute("UPDATE recipes SET instructions = ?2 WHERE id = ?1", params![id, instructions])? == 0 {
+            bail!("recipe {id} no longer exists");
+        }
         Ok(())
     }
 
@@ -222,6 +237,16 @@ mod tests {
         db.delete_recipe(id).unwrap();
         let n: i64 = db.conn.query_row("SELECT count(*) FROM recipe_ingredients", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn instructions_round_trip() {
+        let mut db = db();
+        let id = db.insert_recipe("R", 1).unwrap();
+        assert_eq!(db.load_recipes().unwrap()[0].instructions, "");
+        db.set_recipe_instructions(id, "1. Sekoita.\n2. Paista.").unwrap();
+        assert_eq!(db.load_recipes().unwrap()[0].instructions, "1. Sekoita.\n2. Paista.");
+        assert!(db.set_recipe_instructions(999, "x").is_err());
     }
 
     #[test]

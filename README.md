@@ -123,6 +123,11 @@ The prompt lists the units Fineli has measures for, for the chosen food. Decimal
 Nutrition columns: weight (g), energy (kcal), protein, carbohydrates (available), fat, fibre and
 salt, in grams. `p` switches between whole-recipe and per-serving values.
 
+Each recipe can have free-form cooking instructions; the Instructions column shows `[file]` when
+it has some. `o` opens them as a temporary Markdown file in `$VISUAL` / `$EDITOR` (default `vi`;
+arguments work, e.g. `EDITOR="code --wait"`). Save and quit the editor to return to the app; the
+text is stored in the database (`recipes.instructions`). Saving an empty file removes them.
+
 | Key              | Action                                                          |
 |------------------|-----------------------------------------------------------------|
 | `a`              | add a recipe (name, servings), then its ingredients one after another; `Esc` when done |
@@ -131,6 +136,7 @@ salt, in grams. `p` switches between whole-recipe and per-serving values.
 | `e`              | Name column: rename recipe / change the food; Amount column: servings / amount |
 | `J` / `K`        | move an ingredient down / up                                    |
 | `d`              | delete the recipe (with its ingredients) or the ingredient (asks y/n) |
+| `o`              | open the recipe's instructions in your editor (also `e` on the Instructions column) |
 | `p`              | nutrition per serving / per recipe                              |
 
 ## Ingredients

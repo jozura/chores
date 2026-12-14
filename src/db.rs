@@ -153,6 +153,10 @@ const MIGRATIONS: &[&str] = &[
     "
     ALTER TABLE foods ADD COLUMN note TEXT NOT NULL DEFAULT '';
     ",
+    // 5: free-form cooking instructions for recipes (edited in $EDITOR)
+    "
+    ALTER TABLE recipes ADD COLUMN instructions TEXT NOT NULL DEFAULT '';
+    ",
 ];
 
 pub struct Db {

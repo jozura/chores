@@ -8,13 +8,16 @@ use ratatui::widgets::TableState;
 
 use super::model::{Ingredient, Recipe, parse_servings};
 use crate::foods::model::{parse_amount, to_grams};
-use crate::app::Ctx;
+use crate::app::{Ctx, EditRequest, EditTarget};
 use crate::db::Db;
 use crate::foods::search::FoodIndex;
 use crate::widgets::autocomplete::{Autocomplete, Event, Suggestion};
 use crate::widgets::line_edit::LineEdit;
 
-pub const COLUMNS: [&str; 9] = ["Name", "Amount", "g", "kcal", "Protein", "Carbs", "Fat", "Fibre", "Salt"];
+pub const COLUMNS: [&str; 10] =
+    ["Name", "Amount", "g", "kcal", "Protein", "Carbs", "Fat", "Fibre", "Salt", "Instructions"];
+/// Index of the Instructions column.
+pub const INSTRUCTIONS_COL: usize = 9;
 
 pub const HELP: &[&str] = &[
     "Recipes",
@@ -24,6 +27,7 @@ pub const HELP: &[&str] = &[
     "  e                   edit: recipe name or servings; ingredient food or amount",
     "  J / K               move an ingredient down / up",
     "  d                   delete the recipe or ingredient under the cursor",
+    "  o                   open the recipe's instructions in $EDITOR (quit the editor to return)",
     "  p                   show nutrition per serving / for the whole recipe",
     "  Amounts: 200 g, 1,5 dl, 1 l, 2 rkl, 1 tl, 3 kpl, 1 annos (converted with Fineli measures)",
 ];
@@ -243,6 +247,7 @@ impl RecipesScreen {
             KeyCode::Char('i') => self.start_add_ingredient(ctx),
             KeyCode::Char('e') => self.start_edit(ctx),
             KeyCode::Char('d') if n > 0 => self.mode = Mode::ConfirmDelete,
+            KeyCode::Char('o') => self.open_instructions(ctx),
             KeyCode::Char('p') => {
                 self.per_serving = !self.per_serving;
                 ctx.info(if self.per_serving { "Showing nutrition per serving" } else { "Showing nutrition per recipe" });
@@ -292,8 +297,23 @@ impl RecipesScreen {
         self.start_food(ctx, recipe_id, Target::New { after }, "");
     }
 
+    /// Asks the app to open the instructions of the recipe under the cursor in an editor.
+    fn open_instructions(&mut self, ctx: &mut Ctx) {
+        let Some(row) = self.current() else { return ctx.error("Add a recipe first (a)") };
+        let (RowRef::Recipe(ri) | RowRef::Ingredient(ri, _)) = row;
+        let r = &self.recipes[ri];
+        ctx.edit_request = Some(EditRequest {
+            target: EditTarget::RecipeInstructions(r.id),
+            title: r.name.clone(),
+            text: r.instructions.clone(),
+        });
+    }
+
     fn start_edit(&mut self, ctx: &mut Ctx) {
         let Some(row) = self.current() else { return };
+        if self.col() == INSTRUCTIONS_COL {
+            return self.open_instructions(ctx);
+        }
         match (row, self.col()) {
             (RowRef::Recipe(ri), 0) => {
                 let r = &self.recipes[ri];
@@ -461,6 +481,7 @@ impl RecipesScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::EditOutcome;
     use crate::app::testing::Harness;
 
     fn h() -> Harness {
@@ -571,6 +592,30 @@ mod tests {
         assert_eq!(screen(&h).recipes.len(), 1);
         h.chars("dy");
         assert!(screen(&h).recipes.is_empty());
+    }
+
+    #[test]
+    fn o_requests_the_instructions_editor() {
+        let mut h = h();
+        add_recipe(&mut h, "Letut", "4", &[("maito", "5 dl")]);
+        h.chars("G"); // on the ingredient row: opens its recipe
+        h.chars("o");
+        let req = h.app.edit_request.clone().expect("edit requested");
+        let id = screen(&h).recipes[0].id;
+        assert_eq!((req.target, req.title.as_str(), req.text.as_str()), (EditTarget::RecipeInstructions(id), "Letut", ""));
+
+        h.app.finish_edit(req, Ok(EditOutcome::Changed("Paista pannulla.\n".into())));
+        assert_eq!(screen(&h).recipes[0].instructions, "Paista pannulla.");
+        assert!(!h.app.message.as_ref().unwrap().error);
+
+        // e on the Instructions column does the same.
+        h.app.edit_request = None;
+        h.chars("g");
+        for _ in 0..INSTRUCTIONS_COL {
+            h.chars("l");
+        }
+        h.chars("e");
+        assert_eq!(h.app.edit_request.as_ref().unwrap().text, "Paista pannulla.");
     }
 
     #[test]

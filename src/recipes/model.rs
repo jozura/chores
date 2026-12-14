@@ -25,6 +25,8 @@ pub struct Recipe {
     pub id: i64,
     pub name: String,
     pub servings: u32,
+    /// Free-form cooking instructions (Markdown by convention); empty if none.
+    pub instructions: String,
     pub ingredients: Vec<Ingredient>,
 }
 
@@ -64,7 +66,7 @@ mod tests {
             grams: 250.0,
             per_100g,
         };
-        let r = Recipe { id: 1, name: "R".into(), servings: 2, ingredients: vec![i.clone(), i] };
+        let r = Recipe { id: 1, name: "R".into(), servings: 2, instructions: String::new(), ingredients: vec![i.clone(), i] };
         let n = r.nutrients();
         assert!((n.kcal - 500.0).abs() < 1e-9);
         assert!((n.salt - 2.5).abs() < 1e-9);

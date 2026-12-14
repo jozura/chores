@@ -12,11 +12,15 @@ completeness: a missing micronutrient is fine, an invented one is not.
 
 ## The CLI
 
-Run from the repository root (builds if needed):
+Run from the repository root. The Rust toolchain lives in the project's nix dev shell, so plain
+`cargo` is usually not on PATH:
 
 ```sh
-cargo run -q --release -- food <command>      # or `chores food <command>` if installed
+./target/release/chores food <command>                     # if already built
+nix develop -c cargo run -q --release -- food <command>   # builds first if needed
 ```
+
+Keep stderr visible: build errors and validation errors are printed there.
 
 It uses the user's real database (`~/.chores.db`) unless `--db PATH` or `$CHORES_DB` is set.
 Don't point it elsewhere unless the user asks — the point is to change their data.

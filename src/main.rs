@@ -4,6 +4,7 @@ mod app;
 mod chores;
 mod cli;
 mod db;
+mod editor;
 mod fineli;
 mod foods;
 mod recipes;
@@ -17,6 +18,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
+use ratatui::crossterm::{execute, terminal};
 
 use crate::app::{App, Message};
 use crate::chores::import;
@@ -95,6 +97,15 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
             && key.kind == KeyEventKind::Press
         {
             app.handle_key(key);
+        }
+        if let Some(req) = app.edit_request.take() {
+            // Hand the terminal to the editor, then take it back.
+            ratatui::restore();
+            let result = editor::edit_text(&editor::editor_command(), &req.title, &req.text);
+            terminal::enable_raw_mode()?;
+            execute!(std::io::stdout(), terminal::EnterAlternateScreen)?;
+            terminal.clear()?;
+            app.finish_edit(req, result);
         }
     }
     Ok(())

@@ -17,6 +17,29 @@ pub struct Message {
     pub error: bool,
 }
 
+/// Text to edit in the user's editor ($EDITOR), outside the TUI.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditRequest {
+    pub target: EditTarget,
+    /// Shown in messages and used in the temporary file's name.
+    pub title: String,
+    pub text: String,
+}
+
+/// Where edited text is saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditTarget {
+    RecipeInstructions(i64),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EditOutcome {
+    Changed(String),
+    Unchanged,
+    /// The editor exited with an error; nothing is saved.
+    Failed(String),
+}
+
 /// What a screen gets to work with while handling a key.
 pub struct Ctx<'a> {
     pub db: &'a mut Db,
@@ -25,6 +48,8 @@ pub struct Ctx<'a> {
     pub now: NaiveDateTime,
     /// Set by a screen that changed foods, so the app reloads the catalog afterwards.
     pub foods_changed: bool,
+    /// Set by a screen to have the main loop open text in the user's editor.
+    pub edit_request: Option<EditRequest>,
 }
 
 impl Ctx<'_> {
@@ -101,6 +126,8 @@ pub struct App {
     pub help: bool,
     pub message: Option<Message>,
     pub quit: bool,
+    /// Text the main loop should open in the editor (see `finish_edit`).
+    pub edit_request: Option<EditRequest>,
     clock: fn() -> NaiveDateTime,
 }
 
@@ -121,6 +148,7 @@ impl App {
             help: false,
             message: None,
             quit: false,
+            edit_request: None,
             clock,
         })
     }
@@ -189,15 +217,44 @@ impl App {
             foods: &self.foods,
             now: (self.clock)(),
             foods_changed: false,
+            edit_request: None,
         };
         match self.screen {
             Screen::Chores => self.chores.handle_key(&mut ctx, key),
             Screen::Recipes => self.recipes.handle_key(&mut ctx, key),
             Screen::Foods => self.foods_screen.handle_key(&mut ctx, key),
         }
-        if ctx.foods_changed {
+        let (foods_changed, edit_request) = (ctx.foods_changed, ctx.edit_request.take());
+        if foods_changed {
             self.reload_foods();
         }
+        if edit_request.is_some() {
+            self.edit_request = edit_request;
+        }
+    }
+
+    /// Saves the result of editing `req` in the external editor.
+    pub fn finish_edit(&mut self, req: EditRequest, result: Result<EditOutcome>) {
+        let (text, error) = match result {
+            Err(e) => (format!("Could not edit: {e:#}"), true),
+            Ok(EditOutcome::Failed(why)) => (format!("{why}; \"{}\" not changed", req.title), true),
+            Ok(EditOutcome::Unchanged) => (format!("No changes to \"{}\"", req.title), false),
+            Ok(EditOutcome::Changed(new)) => {
+                let new = new.trim_end();
+                let saved = match req.target {
+                    EditTarget::RecipeInstructions(id) => self
+                        .db
+                        .set_recipe_instructions(id, new)
+                        .and_then(|()| self.recipes.refresh(&self.db)),
+                };
+                match saved {
+                    Err(e) => (format!("Database error: {e:#}"), true),
+                    Ok(()) if new.is_empty() => (format!("Removed the instructions of \"{}\"", req.title), false),
+                    Ok(()) => (format!("Saved the instructions of \"{}\"", req.title), false),
+                }
+            }
+        };
+        self.message = Some(Message { text, error });
     }
 
     /// App-wide keys, available when no prompt is open. Returns whether the key was used.
