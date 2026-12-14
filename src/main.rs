@@ -1,0 +1,74 @@
+//! chores — a terminal app for household chores.
+
+mod app;
+mod db;
+mod import;
+mod line_edit;
+mod model;
+mod ui;
+
+use std::io::IsTerminal;
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, bail};
+use clap::Parser;
+use ratatui::DefaultTerminal;
+use ratatui::crossterm::event::{self, Event, KeyEventKind};
+
+use crate::app::App;
+use crate::db::Db;
+
+/// A terminal app for household chores.
+#[derive(Parser)]
+#[command(version)]
+struct Args {
+    /// SQLite database [default: ~/.chores.db]
+    #[arg(short, long, env = "CHORES_DB")]
+    db: Option<PathBuf>,
+
+    /// Import chores and history from a JSON file of the earlier version, then exit
+    #[arg(long, value_name = "JSON_FILE")]
+    import: Option<PathBuf>,
+}
+
+fn main() -> Result<()> {
+    let args = Args::parse();
+    let path = args.db.or_else(db::default_path).context("could not determine your home directory; use --db PATH")?;
+    let (mut db, created) = Db::open(&path).with_context(|| format!("could not open {}", path.display()))?;
+
+    if let Some(json) = args.import {
+        let n = import::import_json(&mut db, &json).with_context(|| format!("could not import {}", json.display()))?;
+        println!("Imported {n} into {}", path.display());
+        return Ok(());
+    }
+
+    // First run after the switch from JSON: bring the old data along (the JSON file is left untouched).
+    let mut notice = None;
+    if let Some(json) = import::legacy_json_path().filter(|p| created && p.exists()) {
+        let n = import::import_json(&mut db, &json).with_context(|| format!("could not import {}", json.display()))?;
+        notice = Some(format!("Imported {n} from {}", json.display()));
+    }
+
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        bail!("chores must be run in an interactive terminal");
+    }
+
+    let mut app = App::new(db)?;
+    if let Some(text) = notice {
+        app.message = Some(app::Message { text, error: false });
+    }
+    // `ratatui::run` sets up the terminal and restores it afterwards, even on panic.
+    ratatui::run(|terminal| run(terminal, &mut app))
+}
+
+fn run(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
+    while !app.quit {
+        terminal.draw(|frame| ui::render(frame, app))?;
+        if let Event::Key(key) = event::read()?
+            && key.kind == KeyEventKind::Press
+        {
+            app.handle_key(key);
+        }
+    }
+    Ok(())
+}
