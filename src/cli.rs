@@ -77,6 +77,123 @@ pub fn run_shopping(db: &Db, week: Option<String>, json: bool, today: chrono::Na
     Ok(())
 }
 
+/// `chores nutrients [WEEK] [--profile P] [--json]`: the week's nutrients against the recommendations.
+pub fn run_nutrients(
+    db: &Db,
+    week: Option<String>,
+    profile: Option<String>,
+    json: bool,
+    today: chrono::NaiveDate,
+) -> Result<()> {
+    use crate::nutrition::{Profile, report, suspicious};
+
+    let profile = match profile {
+        Some(p) => {
+            let p = Profile::parse(&p).map_err(anyhow::Error::msg)?;
+            crate::db::set_meta(&db.conn, "nutrition_profile", p.name())?; // remembered for next time
+            p
+        }
+        None => match db.meta("nutrition_profile")? {
+            Some(p) => Profile::parse(&p).map_err(anyhow::Error::msg)?,
+            None => Profile::parse("male-25-50").expect("valid profile"),
+        },
+    };
+    let monday = match week {
+        Some(w) => parse_week_ref(&w, week_start(today)).map_err(anyhow::Error::msg)?,
+        None => week_start(today),
+    };
+    let entries = db.load_diary(monday, 7)?;
+    let days = entries.iter().map(|e| e.day).collect::<std::collections::HashSet<_>>().len();
+    let list = shopping_list(&entries, &db.load_recipes()?);
+    let values = db.all_food_values(&list.iter().map(|i| i.food_id).collect::<Vec<_>>())?;
+
+    let mut totals: HashMap<String, f64> = HashMap::new();
+    let mut warnings = Vec::new();
+    for item in &list {
+        for (code, v) in values.get(&item.food_id).into_iter().flatten() {
+            *totals.entry(code.clone()).or_insert(0.0) += v * item.grams / 100.0;
+            if suspicious(code, *v) {
+                warnings.push(format!("{}: Fineli's {code} value ({v} per 100 g) looks wrong", item.name));
+            }
+        }
+    }
+    let names: HashMap<String, (String, String)> =
+        nutrient_defs(&db.conn)?.into_iter().map(|d| (d.code, (d.name_en, d.unit))).collect();
+    let r = report(&totals, days, profile, &names, warnings);
+
+    if json {
+        let out = json!({
+            "week": week_title(monday),
+            "from": monday.to_string(),
+            "to": (monday + chrono::Days::new(6)).to_string(),
+            "source": "Finnish nutrition recommendations 2024 (VRN & THL), based on NNR 2023",
+            "report": r,
+        });
+        println!("{}", serde_json::to_string_pretty(&out)?);
+    } else {
+        print!("{}", nutrients_text(&week_title(monday), &r));
+    }
+    Ok(())
+}
+
+/// A 20-character bar for a percentage (full at 100 %).
+fn bar(percent: f64) -> String {
+    let filled = ((percent / 5.0).round() as usize).min(20);
+    format!("{}{}", "█".repeat(filled), "░".repeat(20 - filled))
+}
+
+/// The nutrient report as text.
+pub fn nutrients_text(week: &str, r: &crate::nutrition::Report) -> String {
+    use crate::nutrition::{Group, Kind};
+    let mut s = format!("Nutrients · {week} · {}\n", r.profile_title);
+    s.push_str(&format!("Daily average over {} day(s) with diary entries; compared with the Finnish recommendations 2024 (NNR 2023)\n\n", r.days));
+    s.push_str(&format!(
+        "  {:<22} {:>8.0} kcal   reference {:.0} kcal (moderate activity)\n",
+        "Energy", r.energy_kcal_per_day, r.reference_energy_kcal
+    ));
+    let fibre_pct = 100.0 * r.fibre_g_per_day / r.fibre_target_g;
+    s.push_str(&format!(
+        "  {:<22} {:>8.1} g      at least {:.0} g       {} {:>4.0} %\n",
+        "Fibre", r.fibre_g_per_day, r.fibre_target_g, bar(fibre_pct), fibre_pct
+    ));
+    let salt_note = if r.salt_g_per_day > r.salt_max_g { "over the limit" } else { "ok" };
+    s.push_str(&format!("  {:<22} {:>8.1} g      under {:.0} g          {salt_note}\n", "Salt", r.salt_g_per_day, r.salt_max_g));
+
+    for (group, title) in [(Group::Vitamin, "Vitamins"), (Group::Mineral, "Minerals")] {
+        s.push_str(&format!("\n{title}\n"));
+        for n in r.nutrients.iter().filter(|n| n.group == group) {
+            let kind = match n.kind {
+                Kind::Ri => "RI",
+                Kind::Ai => "AI",
+            };
+            let over = if n.over_upper { format!("  over the upper limit {}", n.upper.unwrap_or(0.0)) } else { String::new() };
+            s.push_str(&format!(
+                "  {:<16} {:>9.1} {:<8} {kind} {:>7.1}   {} {:>4.0} %{over}\n",
+                n.name, n.per_day, n.unit, n.target, bar(n.percent), n.percent
+            ));
+        }
+    }
+
+    s.push_str("\nEnergy distribution (% of energy)\n");
+    for e in &r.energy_distribution {
+        let range = match (e.min, e.max) {
+            (Some(a), Some(b)) => format!("{a:.0}–{b:.0}"),
+            (None, Some(b)) => format!("under {b:.0}"),
+            (Some(a), None) => format!("at least {a:.0}"),
+            (None, None) => String::new(),
+        };
+        let ok = if e.in_range { "ok" } else { "outside" };
+        s.push_str(&format!("  {:<22} {:>6.1} g {:>6.1} E%   recommended {range:<9} {ok}\n", e.name, e.grams_per_day, e.e_percent));
+    }
+    for w in &r.warnings {
+        s.push_str(&format!("\nWarning: {w}"));
+    }
+    if !r.warnings.is_empty() {
+        s.push('\n');
+    }
+    s
+}
+
 /// The shopping list as aligned text: name, amount, weight, what it's for.
 pub fn shopping_text(week: &str, entries: usize, list: &[ShoppingItem]) -> String {
     use unicode_width::UnicodeWidthStr;
@@ -417,6 +534,20 @@ mod tests {
         assert!(text.starts_with("Shopping list · Week 51"), "{text}");
         assert!(text.contains("Maito, rasvaton, d-vitamiinia 1 ug  5 dl     515 g   Letut"), "{text}");
         assert!(shopping_text("W", 0, &[]).contains("Nothing planned"));
+    }
+
+    #[test]
+    fn nutrients_report_text() {
+        use crate::nutrition::{Profile, report};
+        let totals: HashMap<String, f64> =
+            [("VITD", 7.0), ("ENERC", 10_000.0), ("FAT", 81.0), ("NACL", 6000.0)].map(|(c, v)| (c.to_string(), v)).into();
+        let r = report(&totals, 1, Profile::parse("male-25-50").unwrap(), &HashMap::new(), vec!["x looks wrong".into()]);
+        let text = nutrients_text("Week 51", &r);
+        assert!(text.contains("Men 25–50 years"), "{text}");
+        assert!(text.contains("Vitamin D"), "{text}");
+        assert!(text.contains("70 %"), "vitamin D 7 of 10 µg: {text}");
+        assert!(text.contains("over the limit"), "salt 6 g: {text}");
+        assert!(text.contains("Warning: x looks wrong"), "{text}");
     }
 
     #[test]

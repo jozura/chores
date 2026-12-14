@@ -65,6 +65,17 @@ impl Db {
         Ok(foods)
     }
 
+    /// Every nutrient value (per 100 g, Fineli units) of the given foods.
+    pub fn all_food_values(&self, ids: &[i64]) -> Result<HashMap<i64, Vec<(String, f64)>>> {
+        let mut out: HashMap<i64, Vec<(String, f64)>> = HashMap::new();
+        let mut stmt = self.conn.prepare("SELECT nutrient, value FROM food_values WHERE food_id = ?1")?;
+        for &id in ids {
+            let values = stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+            out.insert(id, values);
+        }
+        Ok(out)
+    }
+
     /// Grams per household measure of a food, e.g. `[("DL", 85.0), ("RKL", 12.0)]`.
     pub fn food_units(&self, food_id: i64) -> Result<Vec<(String, f64)>> {
         let mut stmt = self.conn.prepare("SELECT unit, grams FROM food_units WHERE food_id = ?1")?;

@@ -8,6 +8,7 @@ mod diary;
 mod editor;
 mod fineli;
 mod foods;
+mod nutrition;
 mod recipes;
 mod ui;
 mod widgets;
@@ -56,6 +57,19 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// The week's nutrients compared with the Finnish nutrition recommendations 2024 (NNR 2023)
+    Nutrients {
+        /// Which week: +1 = next week, -1 = last week, a date in it or a week number. Default: this week
+        #[arg(allow_hyphen_values = true)]
+        week: Option<String>,
+        /// Whose recommendations: female-18-24, female-25-50, female-51-70, female-71+,
+        /// male-18-24, male-25-50, male-51-70, male-71+ (remembered; default male-25-50)
+        #[arg(long)]
+        profile: Option<String>,
+        /// Print JSON (e.g. for scripts/nutrients_chart.py) instead of text
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn main() -> Result<()> {
@@ -87,6 +101,9 @@ fn main() -> Result<()> {
 
     match args.command {
         Some(Command::Food(cmd)) => return cli::run(&mut db, cmd),
+        Some(Command::Nutrients { week, profile, json }) => {
+            return cli::run_nutrients(&db, week, profile, json, chrono::Local::now().date_naive());
+        }
         Some(Command::Shopping { week, json }) => {
             return cli::run_shopping(&db, week, json, chrono::Local::now().date_naive());
         }

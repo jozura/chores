@@ -26,6 +26,8 @@
             pkgs.rustfmt
             pkgs.clippy
             pkgs.rust-analyzer
+            # scripts/nutrients_chart.py
+            (pkgs.python3.withPackages (ps: [ ps.matplotlib ]))
           ];
 
           shellHook = '''';

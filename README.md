@@ -185,6 +185,29 @@ chores shopping +1                         # next week (-1, a date, or a week nu
 chores shopping --json
 ```
 
+`nutrients` adds up every Fineli nutrient (vitamins, minerals, fats…) of a week's diary, with
+recipes expanded into their ingredients, as a daily average over the days that have entries, and
+compares it with the **Finnish nutrition recommendations 2024** (*Kestävää terveyttä ruoasta*, VRN &
+THL), which are based on the **Nordic Nutrition Recommendations 2023**:
+
+```sh
+chores nutrients                           # this week, as text
+chores nutrients -1 --profile female-25-50 # last week, for another profile (remembered)
+chores nutrients --json                    # for scripts
+python scripts/nutrients_chart.py --open   # the same as a chart (PNG); also takes a week, --db, --profile
+```
+
+- Vitamins and minerals: % of the recommended intake (RI) or, where the evidence is weaker, the
+  adequate intake (AI), from the report's appendices 10 a–d; amounts above the upper safe intake
+  (appendix 12) are flagged. Thiamin and niacin are per MJ, using the reference energy at moderate
+  activity (appendix 5). Vitamin A is computed as retinol equivalents from retinol and carotenes.
+- Energy distribution: fat, saturated / mono- / polyunsaturated fat, carbohydrates and protein as %
+  of energy against the recommended ranges (table 1); fibre (at least 3 g/MJ) and salt (under 5 g).
+- Profiles: `female-` / `male-` + `18-24`, `25-50`, `51-70`, `71+` (the report's age bands).
+- Not covered: choline, pantothenic acid and biotin (Fineli has no values), and free sugars.
+  A few Fineli copper values for sweets are clearly wrong (µg as mg); the report warns when the
+  week includes one.
+
 `shopping` expands the recipes in a week's diary into their ingredients, scaled to the planned
 servings (2 servings of a 4-serving recipe = half of each ingredient), adds the foods planned on their
 own, and sums each food per unit (`5 dl` + `2 dl` = `7 dl`) with its total weight and what it's for.
