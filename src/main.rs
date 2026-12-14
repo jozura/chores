@@ -46,6 +46,9 @@ enum Command {
     /// Food catalog commands for scripts and AI assistants (JSON output)
     #[command(subcommand)]
     Food(cli::FoodCommand),
+    /// Food diary commands
+    #[command(subcommand)]
+    Diary(cli::DiaryCommand),
 }
 
 fn main() -> Result<()> {
@@ -75,8 +78,10 @@ fn main() -> Result<()> {
         notices.push(format!("Imported {} foods from Fineli", n.foods));
     }
 
-    if let Some(Command::Food(cmd)) = args.command {
-        return cli::run(&mut db, cmd);
+    match args.command {
+        Some(Command::Food(cmd)) => return cli::run(&mut db, cmd),
+        Some(Command::Diary(cmd)) => return cli::run_diary(&db, cmd, chrono::Local::now().date_naive()),
+        None => {}
     }
 
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {

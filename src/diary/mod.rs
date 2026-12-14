@@ -4,4 +4,5 @@ pub mod db;
 pub mod model;
 pub mod picker;
 pub mod screen;
+pub mod shopping;
 pub mod ui;

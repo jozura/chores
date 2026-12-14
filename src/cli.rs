@@ -11,6 +11,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::db::Db;
+use crate::diary::model::{parse_week_ref, week_start, week_title};
+use crate::diary::shopping::{ShoppingItem, shopping_list};
 use crate::foods::db::{
     FoodRecord, FoodWrite, NutrientDef, create_custom_food, food_record, nutrient_defs, update_custom_food,
 };
@@ -49,6 +51,68 @@ pub enum FoodCommand {
         #[arg(long)]
         dry_run: bool,
     },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum DiaryCommand {
+    /// Shopping list: the ingredients of a week's diary (recipes scaled to the planned servings)
+    Shopping {
+        /// Which week: -1 = last week, +1 = next week, a date in it (2026-12-21) or a week number.
+        /// Default: this week
+        #[arg(long, allow_hyphen_values = true)]
+        week: Option<String>,
+        /// Print JSON instead of a list
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+pub fn run_diary(db: &Db, cmd: DiaryCommand, today: chrono::NaiveDate) -> Result<()> {
+    let DiaryCommand::Shopping { week, json } = cmd;
+    let this_week = week_start(today);
+    let monday = match week {
+        Some(w) => parse_week_ref(&w, this_week).map_err(anyhow::Error::msg)?,
+        None => this_week,
+    };
+    let entries = db.load_diary(monday, 7)?;
+    let list = shopping_list(&entries, &db.load_recipes()?);
+    if json {
+        let out = json!({
+            "week": week_title(monday),
+            "from": monday.to_string(),
+            "to": (monday + chrono::Days::new(6)).to_string(),
+            "entries": entries.len(),
+            "items": list,
+        });
+        println!("{}", serde_json::to_string_pretty(&out)?);
+    } else {
+        print!("{}", shopping_text(&week_title(monday), entries.len(), &list));
+    }
+    Ok(())
+}
+
+/// The shopping list as aligned text: name, amount, weight, what it's for.
+pub fn shopping_text(week: &str, entries: usize, list: &[ShoppingItem]) -> String {
+    use unicode_width::UnicodeWidthStr;
+    let mut out = format!("Shopping list · {week} · {entries} diary entries\n\n");
+    if list.is_empty() {
+        out.push_str("Nothing planned for this week.\n");
+        return out;
+    }
+    let amounts: Vec<String> = list.iter().map(ShoppingItem::amount_text).collect();
+    let name_w = list.iter().map(|i| i.name.width()).max().unwrap_or(0);
+    let amount_w = amounts.iter().map(|a| a.width()).max().unwrap_or(0);
+    for (item, amount) in list.iter().zip(&amounts) {
+        let name_pad = " ".repeat(name_w - item.name.width());
+        let amount_pad = " ".repeat(amount_w - amount.width());
+        out.push_str(&format!(
+            "{}{name_pad}  {amount_pad}{amount}  {:>6.0} g   {}\n",
+            item.name,
+            item.grams,
+            item.for_text()
+        ));
+    }
+    out
 }
 
 /// The JSON accepted by `food add` / `food update`.
@@ -345,6 +409,28 @@ mod tests {
         let i = input(r#"{"name": "x", "nutrients": {"ENERC": 293, "PROT": 11, "CHOAVL": 5.5, "FAT": 0.2, "NACL": 0.1}}"#);
         let (_, warnings) = validate(&i, &defs, None, true).unwrap();
         assert!(warnings.iter().any(|w| w.contains("looks like grams")), "{warnings:?}");
+    }
+
+    #[test]
+    fn shopping_list_text() {
+        let mut db = db();
+        let milk = food_id(&db, 606);
+        let r = db.insert_recipe("Letut", 4).unwrap();
+        let five_dl = crate::foods::model::parse_amount("5 dl").unwrap();
+        db.insert_ingredient(r, None, milk, &five_dl, 515.0).unwrap();
+        let day = crate::chores::model::parse_date("2026-12-16").unwrap();
+        let letut = crate::diary::model::NewEntry {
+            item: crate::diary::model::Item::Recipe { id: r, name: "Letut".into() },
+            amount: crate::diary::model::servings(4.0),
+            grams: 515.0,
+        };
+        db.insert_diary_entry(day, &letut).unwrap();
+        let monday = week_start(day);
+        let list = shopping_list(&db.load_diary(monday, 7).unwrap(), &db.load_recipes().unwrap());
+        let text = shopping_text(&week_title(monday), 1, &list);
+        assert!(text.starts_with("Shopping list · Week 51"), "{text}");
+        assert!(text.contains("Maito, rasvaton, d-vitamiinia 1 ug  5 dl     515 g   Letut"), "{text}");
+        assert!(shopping_text("W", 0, &[]).contains("Nothing planned"));
     }
 
     #[test]
