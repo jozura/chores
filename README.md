@@ -28,8 +28,6 @@ cargo test
 cargo build --release            # binary at target/release/chores
 ```
 
-The original Zig version is in `zig/` (`cd zig && zig build`); it stores data in `~/.chores.json`.
-
 ## Code layout
 
 Each feature has its own module with the same parts: `model` (types and rules, no I/O),
