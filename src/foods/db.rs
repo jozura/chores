@@ -122,6 +122,10 @@ impl Db {
             if used > 0 {
                 bail!("it is used in {used} recipe(s); remove it from them first");
             }
+            let planned: i64 = tx.query_row("SELECT count(*) FROM diary_entries WHERE food_id = ?1", [id], |r| r.get(0))?;
+            if planned > 0 {
+                bail!("it is in {planned} food diary entr(y/ies); remove them first");
+            }
             if tx.execute("DELETE FROM foods WHERE id = ?1 AND source = 'custom'", [id])? == 0 {
                 bail!("only your own foods can be deleted");
             }

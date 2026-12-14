@@ -161,6 +161,24 @@ const MIGRATIONS: &[&str] = &[
     "
     ALTER TABLE chores RENAME COLUMN description TO instructions;
     ",
+    // 7: food diary / meal plan
+    "
+    CREATE TABLE diary_entries (
+        id        INTEGER PRIMARY KEY,
+        day       TEXT    NOT NULL,           -- YYYY-MM-DD
+        meal      TEXT    NOT NULL CHECK (meal IN ('breakfast', 'lunch', 'dinner', 'snack')),
+        position  INTEGER NOT NULL,           -- order within the day's meal
+        recipe_id INTEGER REFERENCES recipes(id) ON DELETE CASCADE,
+        food_id   INTEGER REFERENCES foods(id),
+        quantity  REAL    NOT NULL CHECK (quantity > 0),  -- servings of a recipe, or the food amount
+        unit      TEXT    NOT NULL,           -- 'serv' for recipes; g, dl, kpl… for foods
+        grams     REAL    NOT NULL CHECK (grams >= 0),
+        CHECK ((recipe_id IS NULL) <> (food_id IS NULL))
+    );
+    CREATE INDEX diary_entries_day ON diary_entries(day);
+    CREATE INDEX diary_entries_recipe ON diary_entries(recipe_id);
+    CREATE INDEX diary_entries_food ON diary_entries(food_id);
+    ",
 ];
 
 pub struct Db {

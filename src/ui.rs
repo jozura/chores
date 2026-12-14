@@ -10,11 +10,11 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, Screen, Tab};
 use crate::widgets::line_edit::LineEdit;
-use crate::{chores, foods, recipes};
+use crate::{chores, diary, foods, recipes};
 
 const HELP: &[&str] = &[
     "Everywhere",
-    "  1 2 3 4 / Tab       switch tabs: chores, completed chores, recipes, ingredients",
+    "  1-5 / Tab           switch tabs: chores, completed chores, recipes, ingredients, diary",
     "  h j k l / arrows    move between cells;  g / G  first / last row;  0 / $  first / last column",
     "  ?                   this help;  q / Ctrl-C  quit",
 ];
@@ -43,6 +43,10 @@ pub fn render(frame: &mut Frame, app: &mut App) {
                 foods::ui::render_body(frame, &mut app.foods_screen, &app.foods, body);
                 foods::ui::render_footer(frame, &app.foods_screen, &app.foods, footer);
             }
+            Screen::Diary => {
+                diary::ui::render_body(frame, &mut app.diary, body);
+                diary::ui::render_footer(frame, &app.diary, footer);
+            }
         }
     }
 
@@ -61,6 +65,7 @@ fn render_tabs(frame: &mut Frame, app: &App, area: Rect) {
             Tab::Completed => app.chores.store.done.len(),
             Tab::Recipes => app.recipes.recipes.len(),
             Tab::Ingredients => app.foods.all().iter().filter(|f| f.custom).count(),
+            Tab::Diary => app.diary.entries.len(),
         };
         let label = match tab {
             Tab::Ingredients => format!(" {} {} ({count} own) ", i + 1, tab.title()),
@@ -72,6 +77,7 @@ fn render_tabs(frame: &mut Frame, app: &App, area: Rect) {
     let status = match app.screen {
         Screen::Recipes => recipes::ui::status(&app.recipes),
         Screen::Foods => foods::ui::status(&app.foods_screen),
+        Screen::Diary => diary::ui::status(&app.diary),
         Screen::Chores => chores::ui::status(&app.chores),
     };
     spans.push(format!("  {status}").dim());
@@ -83,6 +89,7 @@ fn render_help(frame: &mut Frame, app: &App, area: Rect) {
         Screen::Chores => chores::screen::HELP,
         Screen::Recipes => recipes::screen::HELP,
         Screen::Foods => foods::screen::HELP,
+        Screen::Diary => diary::screen::HELP,
     };
     let mut lines: Vec<Line> = HELP
         .iter()

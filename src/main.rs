@@ -4,6 +4,7 @@ mod app;
 mod chores;
 mod cli;
 mod db;
+mod diary;
 mod editor;
 mod fineli;
 mod foods;

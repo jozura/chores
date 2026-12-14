@@ -7,6 +7,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::chores::screen::{ChoresScreen, View};
 use crate::db::Db;
+use crate::diary::screen::DiaryScreen;
 use crate::foods::db::FoodWrite;
 use crate::foods::model::parse_measures_file;
 use crate::foods::screen::FoodsScreen;
@@ -103,10 +104,11 @@ pub enum Tab {
     Completed,
     Recipes,
     Ingredients,
+    Diary,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::Chores, Tab::Completed, Tab::Recipes, Tab::Ingredients];
+    pub const ALL: [Tab; 5] = [Tab::Chores, Tab::Completed, Tab::Recipes, Tab::Ingredients, Tab::Diary];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -114,6 +116,7 @@ impl Tab {
             Tab::Completed => "Completed",
             Tab::Recipes => "Recipes",
             Tab::Ingredients => "Ingredients",
+            Tab::Diary => "Diary",
         }
     }
 
@@ -128,6 +131,7 @@ pub enum Screen {
     Chores,
     Recipes,
     Foods,
+    Diary,
 }
 
 pub struct App {
@@ -137,6 +141,7 @@ pub struct App {
     pub chores: ChoresScreen,
     pub recipes: RecipesScreen,
     pub foods_screen: FoodsScreen,
+    pub diary: DiaryScreen,
     pub screen: Screen,
     pub help: bool,
     pub message: Option<Message>,
@@ -158,6 +163,7 @@ impl App {
             foods,
             chores: ChoresScreen::new(&db)?,
             recipes: RecipesScreen::new(&db)?,
+            diary: DiaryScreen::new(&db, clock().date())?,
             db,
             screen: Screen::Chores,
             help: false,
@@ -176,6 +182,7 @@ impl App {
         match (self.screen, self.chores.view) {
             (Screen::Recipes, _) => Tab::Recipes,
             (Screen::Foods, _) => Tab::Ingredients,
+            (Screen::Diary, _) => Tab::Diary,
             (Screen::Chores, View::Active) => Tab::Chores,
             (Screen::Chores, View::Done) => Tab::Completed,
         }
@@ -197,6 +204,13 @@ impl App {
                 // Recipe edits change how often each food is used.
                 self.reload_foods();
                 Screen::Foods
+            }
+            Tab::Diary => {
+                // Recipes and foods may have changed since the diary was loaded.
+                if let Err(e) = self.diary.refresh(&self.db) {
+                    self.message = Some(Message { text: format!("Database error: {e:#}"), error: true });
+                }
+                Screen::Diary
             }
         };
     }
@@ -222,6 +236,7 @@ impl App {
             Screen::Chores => self.chores.is_idle(),
             Screen::Recipes => self.recipes.is_idle(),
             Screen::Foods => self.foods_screen.is_idle(),
+            Screen::Diary => self.diary.is_idle(),
         };
         if idle && self.handle_global(key) {
             return;
@@ -238,6 +253,7 @@ impl App {
             Screen::Chores => self.chores.handle_key(&mut ctx, key),
             Screen::Recipes => self.recipes.handle_key(&mut ctx, key),
             Screen::Foods => self.foods_screen.handle_key(&mut ctx, key),
+            Screen::Diary => self.diary.handle_key(&mut ctx, key),
         }
         let (foods_changed, edit_request) = (ctx.foods_changed, ctx.edit_request.take());
         if foods_changed {
@@ -384,9 +400,11 @@ mod tests {
         h.key(KeyCode::Tab);
         assert_eq!(h.app.tab(), Tab::Ingredients);
         h.key(KeyCode::Tab);
+        assert_eq!(h.app.tab(), Tab::Diary);
+        h.key(KeyCode::Tab);
         assert_eq!(h.app.tab(), Tab::Chores);
         h.key(KeyCode::BackTab);
-        assert_eq!(h.app.tab(), Tab::Ingredients);
+        assert_eq!(h.app.tab(), Tab::Diary);
         h.chars("2");
         assert_eq!(h.app.tab(), Tab::Completed);
         h.chars("9");

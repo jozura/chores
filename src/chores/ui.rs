@@ -116,8 +116,8 @@ pub fn render_footer(frame: &mut Frame, screen: &ChoresScreen, area: Rect) {
         }
         Mode::Normal => {
             let hints = match screen.view {
-                View::Active => " a add  e edit  o instructions  c complete  d delete  s sort  1-4 tabs  ? help  q quit",
-                View::Done => " u uncomplete  o instructions  d delete  s sort  1-4 tabs  ? help  q quit",
+                View::Active => " a add  e edit  o instructions  c complete  d delete  s sort  1-5 tabs  ? help  q quit",
+                View::Done => " u uncomplete  o instructions  d delete  s sort  1-5 tabs  ? help  q quit",
             };
             frame.render_widget(Line::from(hints).dim(), area);
         }
