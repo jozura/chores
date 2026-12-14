@@ -108,7 +108,7 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [Tab::Chores, Tab::Completed, Tab::Recipes, Tab::Ingredients, Tab::Diary];
+    pub const ALL: [Tab; 5] = [Tab::Chores, Tab::Diary, Tab::Recipes, Tab::Ingredients, Tab::Completed];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -394,18 +394,20 @@ mod tests {
         let mut h = Harness::new();
         assert_eq!(h.app.tab(), Tab::Chores);
         h.key(KeyCode::Tab);
-        assert_eq!(h.app.tab(), Tab::Completed);
+        assert_eq!(h.app.tab(), Tab::Diary);
         h.key(KeyCode::Tab);
         assert_eq!(h.app.tab(), Tab::Recipes);
         h.key(KeyCode::Tab);
         assert_eq!(h.app.tab(), Tab::Ingredients);
         h.key(KeyCode::Tab);
-        assert_eq!(h.app.tab(), Tab::Diary);
+        assert_eq!(h.app.tab(), Tab::Completed);
         h.key(KeyCode::Tab);
         assert_eq!(h.app.tab(), Tab::Chores);
         h.key(KeyCode::BackTab);
-        assert_eq!(h.app.tab(), Tab::Diary);
+        assert_eq!(h.app.tab(), Tab::Completed);
         h.chars("2");
+        assert_eq!(h.app.tab(), Tab::Diary);
+        h.chars("5");
         assert_eq!(h.app.tab(), Tab::Completed);
         h.chars("9");
         assert_eq!(h.app.tab(), Tab::Completed, "no such tab");

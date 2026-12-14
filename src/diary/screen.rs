@@ -363,7 +363,7 @@ mod tests {
     fn h() -> Harness {
         let mut h = Harness::with_foods();
         h.chars("3a").enter("Letut").enter("4").chars("maito").key(KeyCode::Enter).enter("4 dl").key(KeyCode::Esc);
-        h.chars("5");
+        h.chars("2");
         h
     }
 

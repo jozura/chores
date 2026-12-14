@@ -240,7 +240,7 @@ impl ChoresScreen {
             },
             KeyCode::Char('u') => match self.view {
                 View::Done => self.uncomplete(ctx),
-                View::Active => ctx.error("Press 2 to see completed chores, then u to restore"),
+                View::Active => ctx.error("Press 5 to see completed chores, then u to restore"),
             },
             _ => {}
         }
@@ -471,7 +471,7 @@ mod tests {
         assert_eq!(h.app.chores.mode, Mode::Normal);
 
         // o works in the completed view too, on the record's chore.
-        h.chars("c2o");
+        h.chars("c5o");
         let req = h.app.edit_request.take().expect("editor requested");
         assert_eq!((req.target, req.text.as_str()), (EditTarget::ChoreInstructions(id), "Kitchen first."));
     }
@@ -502,7 +502,7 @@ mod tests {
         h.chars("c"); // Oven: one-off, moves to completed
         assert_eq!(names(&h), ["Vacuum"]);
 
-        h.chars("2");
+        h.chars("5");
         let done: Vec<_> = h.app.chores.store.done.iter().map(|d| d.chore.name.as_str()).collect();
         assert_eq!(done, ["Oven", "Vacuum"], "newest first");
         h.chars("Gu");

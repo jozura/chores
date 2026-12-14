@@ -70,7 +70,7 @@ and your own foods are never touched.
 
 ## Tabs
 
-`1` Chores, `2` Completed chores, `3` Recipes, `4` Ingredients, `5` Diary (or `Tab` / `Shift-Tab`).
+`1` Chores, `2` Diary, `3` Recipes, `4` Ingredients, `5` Completed chores (or `Tab` / `Shift-Tab`).
 In every table, `h j k l` or the arrows move, `g`/`G` go to the first/last row and `0`/`$` to the
 first/last column. `?` shows the keys
 for the current tab; `q` / `Ctrl-C` quits.

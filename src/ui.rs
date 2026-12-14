@@ -14,7 +14,7 @@ use crate::{chores, diary, foods, recipes};
 
 const HELP: &[&str] = &[
     "Everywhere",
-    "  1-5 / Tab           switch tabs: chores, completed chores, recipes, ingredients, diary",
+    "  1-5 / Tab           switch tabs: chores, diary, recipes, ingredients, completed chores",
     "  h j k l / arrows    move between cells;  g / G  first / last row;  0 / $  first / last column",
     "  ?                   this help;  q / Ctrl-C  quit",
 ];
