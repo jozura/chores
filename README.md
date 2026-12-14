@@ -1,6 +1,6 @@
 # chores
 
-A terminal app for household chores and food recipes, written in Rust with [ratatui](https://ratatui.rs).
+A terminal app for household chores and food recipes, written in Rust (and obviously heavily vide coded) with [ratatui](https://ratatui.rs).
 
 ## Install
 
