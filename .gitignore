@@ -1,3 +1,4 @@
 /target
 /zig/zig-out
 /zig/.zig-cache
+/result

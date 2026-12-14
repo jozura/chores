@@ -2,6 +2,25 @@
 
 A terminal app for household chores and food recipes, written in Rust with [ratatui](https://ratatui.rs).
 
+## Install
+
+With Nix flakes (from a clone, or use the repository URL instead of `.`):
+
+```sh
+nix profile install .            # installs `chores` and `chores-nutrients`
+nix run .                        # or just run it without installing
+nix run .#nutrients -- -1 --open # the nutrients chart of last week
+```
+
+In a NixOS / home-manager configuration, add the flake as an input and use
+`inputs.chores.packages.${pkgs.system}.default`.
+
+The package has two programs: `chores` (the app and its CLI commands) and `chores-nutrients`
+(the nutrients chart, `scripts/nutrients_chart.py` with its own Python and matplotlib; it takes the
+same arguments as `chores nutrients` plus `-o FILE` and `--open`).
+
+## Develop
+
 ```sh
 nix develop                      # or direnv; provides cargo/rustc
 cargo run -- --db /tmp/test.db
@@ -194,7 +213,7 @@ THL), which are based on the **Nordic Nutrition Recommendations 2023**:
 chores nutrients                           # this week, as text
 chores nutrients -1 --profile female-25-50 # last week, for another profile (remembered)
 chores nutrients --json                    # for scripts
-python scripts/nutrients_chart.py --open   # the same as a chart (PNG); also takes a week, --db, --profile
+chores-nutrients --open                    # the same as a chart (PNG); also takes a week, --db, --profile
 ```
 
 - Vitamins and minerals: % of the recommended intake (RI) or, where the evidence is weaker, the

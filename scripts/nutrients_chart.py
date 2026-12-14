@@ -6,6 +6,8 @@ Reads the JSON of `chores nutrients --json` and draws:
   * the energy distribution (% of energy) against the recommended ranges,
   * energy, fibre and salt as a summary line.
 
+Installed with nix, this is the `chores-nutrients` command (same arguments).
+
 Usage (in the nix dev shell, which provides matplotlib):
   python scripts/nutrients_chart.py              # this week; runs `chores nutrients --json`
   python scripts/nutrients_chart.py -1 --open    # last week, then open the image
